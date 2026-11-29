@@ -86,8 +86,8 @@ MAIL_DOMAIN=sky-guide.ru
    - TXT `send` → `v=spf1 include:amazonses.com ~all`.
    Записи на самом `sky-guide.ru` (SPF, MX ImprovMX, DMARC) не трогай: Resend работает на поддомене `send`.
 3. В Resend нажми Verify и дождись статуса Verified (обычно минуты, до суток).
-4. В `/opt/sky-guide/.env` добавь `RESEND_FROM=noreply@sky-guide.ru` (`MAIL_TRANSPORT=resend` оставь, пока нет PTR),
-   затем `docker compose up -d`.
+4. Больше ничего делать не нужно: сайт сам пробует слать с `noreply@<домен из SITE_URL>` и, пока домен
+   не подтверждён, тихо шлёт с `onboarding@resend.dev` (пробует снова раз в час). Другой адрес — `RESEND_FROM` в `.env`.
 5. «Сервер» → «Отправить проверочное письмо» → в Gmail «Показать оригинал»: `DKIM: PASS` с `sky-guide.ru`, `DMARC: PASS`.
 
 Пока домен не подтверждён, в Gmail помогает фильтр: «Поиск» → От `onboarding@resend.dev` → «Создать фильтр» →
