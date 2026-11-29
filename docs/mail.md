@@ -74,6 +74,28 @@ MAIL_DOMAIN=sky-guide.ru
 владельца (адрес из `MAIL_TO`), посетителям и на чужие адреса не пишет ничего. Так и должно остаться: рассылки
 игрокам, письма для входа и т. п. через прямую отправку не делать, для них есть Resend.
 
+## Resend со своего домена (основной способ, пока нет PTR)
+
+С общего адреса `onboarding@resend.dev` письма шлют тысячи чужих проектов, поэтому Gmail кладёт их в «Спам»
+(так 28.11 потерялся отзыв, сводки и тревоги). Письма с `noreply@sky-guide.ru`, подписанные Resend, Gmail принимает.
+
+1. resend.com → Domains → Add Domain → `sky-guide.ru` (регион любой).
+2. Resend покажет записи. Добавь их в DNS у Reg.ru ровно как там написано, обычно это:
+   - TXT `resend._domainkey` — ключ DKIM;
+   - MX `send` → `feedback-smtp.….amazonses.com`, приоритет 10;
+   - TXT `send` → `v=spf1 include:amazonses.com ~all`.
+   Записи на самом `sky-guide.ru` (SPF, MX ImprovMX, DMARC) не трогай: Resend работает на поддомене `send`.
+3. В Resend нажми Verify и дождись статуса Verified (обычно минуты, до суток).
+4. В `/opt/sky-guide/.env` добавь `RESEND_FROM=noreply@sky-guide.ru` (`MAIL_TRANSPORT=resend` оставь, пока нет PTR),
+   затем `docker compose up -d`.
+5. «Сервер» → «Отправить проверочное письмо» → в Gmail «Показать оригинал»: `DKIM: PASS` с `sky-guide.ru`, `DMARC: PASS`.
+
+Пока домен не подтверждён, в Gmail помогает фильтр: «Поиск» → От `onboarding@resend.dev` → «Создать фильтр» →
+«Никогда не отправлять в спам». Письма, уже лежащие в «Спаме», — открыть и нажать «Не спам».
+
+Прямая отправка без PTR сама уступает очередь Resend: сайт проверяет обратную запись IP и, если её нет,
+шлёт запасным способом, чтобы письмо не ушло в «Спам» с пометкой «ушло».
+
 ## Как выключить
 
 - Временно: `MAIL_TRANSPORT=resend` в `.env`, затем `docker compose up -d`. Письма снова пойдут через Resend.
