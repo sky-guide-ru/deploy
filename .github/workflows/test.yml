@@ -10,6 +10,16 @@ on:
         required: false
         default: main
         type: string
+      api_ref:
+        description: API branch or commit to verify
+        required: false
+        default: main
+        type: string
+      core_ref:
+        description: Core fixture branch or tag to verify
+        required: false
+        default: main
+        type: string
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -42,15 +52,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: sky-guide-ru/web
-          ref: ${{ inputs.web_ref || 'main' }}
+          ref: ${{ inputs.web_ref || (github.event_name == 'pull_request' && 'feat/guest-account-sync') || 'main' }}
           path: web
       - uses: actions/checkout@v4
         with:
           repository: sky-guide-ru/api
+          ref: ${{ inputs.api_ref || (github.event_name == 'pull_request' && 'feat/discord-account-sync') || 'main' }}
           path: api
       - uses: actions/checkout@v4
         with:
           repository: sky-guide-ru/core
+          ref: ${{ inputs.core_ref || (github.event_name == 'pull_request' && 'feat/discord-account-i18n') || 'main' }}
           path: core
       - uses: actions/setup-node@v4
         with:
@@ -61,7 +73,14 @@ jobs:
           npm ci --prefix core
           npm install --prefix api --no-audit --no-fund
           npm install --prefix web --no-audit --no-fund
-          cd deploy && npx playwright install --with-deps chromium
+          cd deploy && npx playwright install --with-deps chromium webkit
+      - name: Use matching core preview for cross-repository PR tests
+        if: github.event_name == 'pull_request' || (inputs.core_ref != '' && inputs.core_ref != 'main')
+        run: |
+          mkdir core-preview
+          (cd core && npm pack --pack-destination ../core-preview)
+          npm install --prefix api --no-save --package-lock=false --no-audit --no-fund ./core-preview/*.tgz
+          npm install --prefix web --no-save --package-lock=false --no-audit --no-fund ./core-preview/*.tgz
       - name: Build web and create synthetic profile
         run: |
           npm run build --prefix web

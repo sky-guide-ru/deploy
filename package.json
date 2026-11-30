@@ -10,8 +10,9 @@
   "description": "Сборка сервера Sky Guide: docker-compose, Caddy, автообновление, e2e",
   "scripts": {
     "test": "node --test test/*.test.js",
-    "e2e": "node e2e/smoke.mjs && playwright test --config=e2e/playwright.config.mjs",
-    "e2e:gear": "playwright test --config=e2e/playwright.config.mjs"
+    "e2e": "node e2e/smoke.mjs && playwright test --config=e2e/playwright.config.mjs && playwright test --config=e2e/account.config.mjs",
+    "e2e:gear": "playwright test --config=e2e/playwright.config.mjs",
+    "e2e:accounts": "playwright test --config=e2e/account.config.mjs"
   },
   "devDependencies": {
     "@playwright/test": "1.65.1",
