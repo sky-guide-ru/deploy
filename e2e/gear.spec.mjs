@@ -13,10 +13,6 @@ test('Gear: equipment fits 320px when the player model falls back to an image', 
   await expect(image).toBeVisible({ timeout: 45_000 });
   await expect(page.locator('.worn-col')).toHaveCount(2);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - 320);
-  const box = await image.boundingBox();
-  // Only the reproduced legacy defect is expected; a different overflow still fails.
-  // Remove this annotation once https://github.com/sky-guide-ru/web/issues/126 is fixed on main.
-  test.fixme(overflow === 18 && box.width > 100, 'https://github.com/sky-guide-ru/web/issues/126');
   expect(overflow).toBeLessThanOrEqual(2);
   await expect(image).toHaveCSS('object-fit', 'contain');
   for (const column of await page.locator('.worn-col').all()) {

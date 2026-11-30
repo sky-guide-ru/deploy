@@ -26,14 +26,10 @@ Other interaction fixes: click a step's number instead of its nested interactive
 scroll the chart into view before drawing; use instant scrolling for synchronous tile
 hit testing. These changes do not force clicks through overlays or change the website.
 
-## Temporary Gear annotation
+## Gear at 320 px
 
-[web#126](https://github.com/sky-guide-ru/web/issues/126): in the old mobile layout,
-a fallback head image causes exactly 18 px of overflow at 320 px. The focused test
-uses `test.fixme` only for that reproduced shape; other overflow values still fail.
-No other smoke scenario is skipped. On the fixed web build the condition is false
-and the same test passes with all assertions active. Remove the temporary annotation
-once the web fix is available on main; no merge is performed by the test workflow.
+The focused Gear test checks that a fallback head image keeps equipment inside 320 px
+(fixed in web#127, see [web#126](https://github.com/sky-guide-ru/web/issues/126)). No smoke scenario is skipped.
 
 CI runs the same commands on `ubuntu-latest`, keeping the existing runner policy.
 The optional workflow-dispatch `web_ref` input tests an unmerged web branch without
