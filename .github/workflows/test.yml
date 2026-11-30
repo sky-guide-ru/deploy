@@ -3,6 +3,13 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      web_ref:
+        description: Web branch or commit to verify
+        required: false
+        default: main
+        type: string
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -25,3 +32,51 @@ jobs:
             docker run --rm -e SITE_DOMAIN="$d" -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine \
               caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
           done
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: deploy
+      - uses: actions/checkout@v4
+        with:
+          repository: sky-guide-ru/web
+          ref: ${{ inputs.web_ref || 'main' }}
+          path: web
+      - uses: actions/checkout@v4
+        with:
+          repository: sky-guide-ru/api
+          path: api
+      - uses: actions/checkout@v4
+        with:
+          repository: sky-guide-ru/core
+          path: core
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies and Chromium
+        run: |
+          npm ci --prefix deploy
+          npm ci --prefix core
+          npm install --prefix api --no-audit --no-fund
+          npm install --prefix web --no-audit --no-fund
+          cd deploy && npx playwright install --with-deps chromium
+      - name: Build web and create synthetic profile
+        run: |
+          npm run build --prefix web
+          cd api && node ../core/scripts/make-fixture.js
+      - name: Smoke in desktop and mobile Chromium
+        working-directory: deploy
+        env:
+          HYPIXEL_API_KEY: ''
+          PRICE_BACKFILL: '0'
+          E2E_ARTIFACTS: e2e-results
+        run: npm run e2e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-results
+          path: deploy/e2e-results
+          if-no-files-found: warn
+          retention-days: 7

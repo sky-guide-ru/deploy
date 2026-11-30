@@ -7,3 +7,4 @@ node_modules/
 !/packs/README.md
 /src/
 docker-compose.override.yml
+/e2e-results/
