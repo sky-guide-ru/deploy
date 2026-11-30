@@ -500,6 +500,19 @@ let contextId = 0;
 async function newContext(options = {}, setup = {}) {
   const context = await browser.newContext(options);
   await prepareContext(context, setup);
+  // Settings now survive a fresh browser through account sync. Each smoke context starts with clean chart and device-mode preferences.
+  // Only the synthetic account on the local e2e server may be reset; E2E_URL is always read-only here.
+  if (!process.env.E2E_URL) {
+    const response = await context.request.get(`${BASE}/v1/account/preferences`);
+    if (response.ok()) {
+      const doc = await response.json();
+      const entries = Object.fromEntries(Object.keys(doc.entries).filter(k => /^global\/sb-(?:chart(?:\/|-draw:)|lite\/)/.test(k)).map(k => [k, null]));
+      if (Object.keys(entries).length) {
+        const saved = await context.request.put(`${BASE}/v1/account/preferences`, { data: { revision: doc.revision, entries } });
+        if (!saved.ok()) throw new Error('Could not reset synthetic preferences');
+      }
+    }
+  }
   if (artifacts) {
     const id = ++contextId;
     const failuresBefore = failures.length;
