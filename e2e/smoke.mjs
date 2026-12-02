@@ -383,7 +383,18 @@ async function phoneChecks() {
   await page.goto(`${BASE}/#/skills`); await page.waitForTimeout(1500);
   await page.evaluate(() => scrollTo(0, 1800)); await page.waitForTimeout(200);
   const was = await page.evaluate(() => scrollY);
-  await page.locator('.bn-more').tap(); await page.waitForTimeout(400);
+  const more = page.locator('.bn-more');
+  // In mobile Chromium the layout viewport can extend beyond the visible device viewport.
+  // Tap the center of the button's visible intersection, not an off-screen box center.
+  const tapPosition = await more.evaluate(el => {
+    const r = el.getBoundingClientRect(), v = window.visualViewport;
+    const left = Math.max(r.left, v?.offsetLeft || 0), right = Math.min(r.right, (v?.offsetLeft || 0) + (v?.width || innerWidth));
+    const top = Math.max(r.top, v?.offsetTop || 0), bottom = Math.min(r.bottom, (v?.offsetTop || 0) + (v?.height || innerHeight));
+    if (right <= left || bottom <= top) throw new Error('«Ещё» полностью вне видимого viewport');
+    return { x: (left + right) / 2 - r.left, y: (top + bottom) / 2 - r.top };
+  });
+  await more.tap({ position: tapPosition }); await page.waitForTimeout(400);
+  (await page.locator('.more-sheet.open').count()) ? ok('тап по видимой части «Ещё» открыл меню') : fail(`${where}/меню`, 'меню не открылось');
   await page.locator('.more-sheet a', { hasText: 'Питомцы' }).tap(); await page.waitForTimeout(800);
   const top = await page.evaluate(() => scrollY);
   top < 5 ? ok('«Питомцы» открылись сверху') : fail(`${where}/меню`, `«Питомцы» открылись с прокруткой ${top}px`);
