@@ -57,6 +57,15 @@ export function createApp(opts = {}) {
       PRIMARY KEY (a, b)
     );
     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS versions (
+      id INTEGER PRIMARY KEY,
+      note_id INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      body TEXT NOT NULL,
+      at INTEGER NOT NULL,
+      by INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS versions_note ON versions (note_id, at);
   `);
 
   const getSetting = k => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value ?? null;
@@ -67,6 +76,19 @@ export function createApp(opts = {}) {
   const userCount = () => db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
 
   // Одноразовый код первой настройки: только пока в базе нет ни одного пользователя
+  // Сброс входа владельца (забыл пароль): node server.js reset-owner → одноразовая ссылка на час
+  function resetToken() {
+    const v = getSetting('reset_token');
+    if (!v) return null;
+    const [t, until] = v.split(':');
+    if (Date.now() > Number(until)) { setSetting('reset_token', null); return null; }
+    return t;
+  }
+  function newResetToken() {
+    const t = crypto.randomBytes(18).toString('base64url');
+    setSetting('reset_token', `${t}:${Date.now() + 3600e3}`);
+    return t;
+  }
   function setupToken() {
     if (userCount() > 0) { setSetting('setup_token', null); return null; }
     let t = getSetting('setup_token');
@@ -120,7 +142,10 @@ export function createApp(opts = {}) {
   const WINDOW = 15 * 60e3, MAX_FAILS = 8;
   const clientKey = req => sha(String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim());
   const blocked = key => { const f = fails.get(key); return !!f && f.n >= MAX_FAILS && Date.now() - f.at < WINDOW; };
-  const fail = key => { const f = fails.get(key); const now = Date.now(); fails.set(key, f && now - f.at < WINDOW ? { n: f.n + 1, at: f.at } : { n: 1, at: now }); };
+  const fail = key => {
+    if (fails.size > 5000) for (const [k, v] of fails) if (Date.now() - v.at > WINDOW) fails.delete(k);
+    const f = fails.get(key); const now = Date.now(); fails.set(key, f && now - f.at < WINDOW ? { n: f.n + 1, at: f.at } : { n: 1, at: now });
+  };
 
   // --- Discord ---
   const discordConf = () => ({
@@ -193,11 +218,12 @@ export function createApp(opts = {}) {
     // --- вход и настройка ---
     if (p === '/api/state' && method === 'GET') {
       const u = currentUser(req);
-      return send(res, 200, { user: u ? publicUser(u) : null, needsSetup: userCount() === 0, discord: !!discordConf().id && !!discordConf().secret });
+      return send(res, 200, { user: u ? publicUser(u) : null, needsSetup: userCount() === 0, reset: userCount() > 0 && !!resetToken(), discord: !!discordConf().id && !!discordConf().secret });
     }
     if (p === '/api/setup' && method === 'POST') {
       const b = await readJson(req);
-      const t = setupToken();
+      const reset = userCount() > 0 ? resetToken() : null;
+      const t = reset || setupToken();
       if (!t) return send(res, 409, { error: 'Владелец уже создан' });
       const key = clientKey(req);
       if (blocked(key)) return send(res, 429, { error: 'Слишком много попыток, подождите 15 минут' });
@@ -206,6 +232,15 @@ export function createApp(opts = {}) {
       const login = str(b.login, 40).trim(), pass = str(b.password, 200);
       if (!/^[\p{L}\p{N}_.-]{3,40}$/u.test(login)) return send(res, 400, { error: 'Логин: 3–40 букв, цифр или _ . -' });
       if (pass.length < 10) return send(res, 400, { error: 'Пароль — не короче 10 знаков' });
+      if (reset) {
+        const owner = db.prepare("SELECT * FROM users WHERE role = 'owner' ORDER BY id LIMIT 1").get();
+        if (db.prepare('SELECT 1 FROM users WHERE login = ? AND id != ?').get(login, owner.id)) return send(res, 409, { error: 'Такой логин уже занят' });
+        db.prepare('UPDATE users SET login = ?, pass = ? WHERE id = ?').run(login, hashPass(pass), owner.id);
+        db.prepare('DELETE FROM sessions WHERE user_id = ?').run(owner.id);
+        setSetting('reset_token', null);
+        log('вход владельца сброшен');
+        return send(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(req, newSession(owner.id)) });
+      }
       const r = db.prepare('INSERT INTO users (login, pass, name, role, created) VALUES (?, ?, ?, ?, ?)').run(login, hashPass(pass), str(b.name, 40).trim() || login, 'owner', Date.now());
       setSetting('setup_token', null);
       log('владелец создан');
@@ -326,6 +361,11 @@ export function createApp(opts = {}) {
           { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="notes-${day}.json"` });
       }
       let m;
+      if ((m = /^\/api\/notes\/(\d+)\/history$/.exec(p)) && method === 'GET') {
+        const names = Object.fromEntries(db.prepare('SELECT id, name FROM users').all().map(u => [u.id, u.name]));
+        return send(res, 200, db.prepare('SELECT id, title, body, at, by FROM versions WHERE note_id = ? ORDER BY at DESC LIMIT 50').all(Number(m[1]))
+          .map(v => ({ id: v.id, title: v.title, body: v.body, at: v.at, byName: names[v.by] || null })));
+      }
       if ((m = /^\/api\/notes\/(\d+)$/.exec(p))) {
         const id = Number(m[1]);
         const n = db.prepare('SELECT * FROM notes WHERE id = ?').get(id);
@@ -339,7 +379,22 @@ export function createApp(opts = {}) {
             y: 'y' in b ? num(b.y, n.y) : n.y,
             color: COLORS.includes(b.color) ? b.color : n.color,
           };
-          const content = next.title !== n.title || next.body !== n.body || next.color !== n.color;
+          const text = next.title !== n.title || next.body !== n.body;
+          // Заметку успел изменить другой человек, а этот правил старую версию: его текст не затираем,
+          // присланный кладём в историю и отдаём свежую версию (409)
+          if (text && b.base != null && n.updated > Number(b.base) && n.updated_by !== me.id) {
+            db.prepare('INSERT INTO versions (note_id, title, body, at, by) VALUES (?, ?, ?, ?, ?)').run(id, next.title, next.body, Date.now(), me.id);
+            return send(res, 409, { error: 'Заметку только что изменил другой человек', note: cleanNote(n) });
+          }
+          // История: прежний текст сохраняется, если прошло 5 минут с прошлой копии или правит другой человек
+          if (text) {
+            const last = db.prepare('SELECT at, by FROM versions WHERE note_id = ? ORDER BY at DESC LIMIT 1').get(id);
+            if (!last || Date.now() - last.at > 5 * 60e3 || n.updated_by !== me.id) {
+              db.prepare('INSERT INTO versions (note_id, title, body, at, by) VALUES (?, ?, ?, ?, ?)').run(id, n.title, n.body, n.updated, n.updated_by);
+              db.prepare('DELETE FROM versions WHERE note_id = ? AND id NOT IN (SELECT id FROM versions WHERE note_id = ? ORDER BY at DESC LIMIT 50)').run(id, id);
+            }
+          }
+          const content = text || next.color !== n.color;
           db.prepare('UPDATE notes SET title = ?, body = ?, x = ?, y = ?, color = ?, updated = ?, updated_by = ? WHERE id = ?')
             .run(next.title, next.body, next.x, next.y, next.color, content ? Date.now() : n.updated, content ? me.id : n.updated_by, id);
           bump();
@@ -447,7 +502,7 @@ export function createApp(opts = {}) {
       if (!e.code) log('ошибка:', e.message);
     });
   });
-  return { server, db, setupToken };
+  return { server, db, setupToken, newResetToken };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -459,6 +514,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     for (const f of [dir, ...fs.readdirSync(dir).map(f => path.join(dir, f))]) fs.chownSync(f, 1000, 1000);
     process.setgid(1000);
     process.setuid(1000);
+  }
+  if (process.argv[2] === 'reset-owner') {
+    // docker compose exec notes node server.js reset-owner — ссылка, по которой владелец задаёт новый логин и пароль
+    const { newResetToken } = createApp({ log: () => {} });
+    const host = process.env.NOTES_DOMAIN ? `https://${String(process.env.NOTES_DOMAIN).split(/[\s,]+/)[0]}` : `http://localhost:${port}`;
+    console.log(`Новый вход владельца (ссылка действует час): ${host}/setup#${newResetToken()}`);
+    process.exit(0);
   }
   const { server } = createApp();
   server.listen(port, () => console.log(`[notes] слушаю порт ${port}`));
