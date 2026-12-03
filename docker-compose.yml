@@ -63,6 +63,12 @@ services:
     environment:
       # Пусто — сайт по http://IP-сервера. Домен — https://домен с сертификатом Let's Encrypt
       SITE_DOMAIN: ${SITE_DOMAIN:-:80}
+      # Второй сайт на этом VPS (см. конец Caddyfile). Пусто — заглушка, которая ни на что не влияет
+      EXTRA_SITE_DOMAIN: ${EXTRA_SITE_DOMAIN:-http://extra.invalid}
+      EXTRA_SITE_PORT: ${EXTRA_SITE_PORT:-18081}
+    # host.docker.internal = шлюз моста Docker (172.17.0.1): через него Caddy видит порт второго сайта
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - web_dist:/srv/web:ro
