@@ -2,6 +2,7 @@
 #   api     — сервер сайта (репо api, клон в src/api): /api, /v1, вход, страницы с SEO. Наружу не открыт
 #   web     — собирает сайт (репо web, клон в src/web) и кладёт готовые файлы в общий том web_dist
 #   caddy   — порты 80/443, HTTPS-сертификат, файлы сборки /assets/* из тома, всё остальное — в api
+#   notes   — заметки на своём поддомене (папка notes/, NOTES_DOMAIN в .env), база — data/notes/notes.db
 #   updater — следит за main трёх репо (deploy, api, web) и пересобирает только то, что изменилось
 #             (только на сервере: строка COMPOSE_PROFILES=vps в .env)
 # Все настройки — в .env рядом с этим файлом (пример: .env.example).
@@ -66,6 +67,8 @@ services:
       # Второй сайт на этом VPS (см. конец Caddyfile). Пусто — заглушка, которая ни на что не влияет
       EXTRA_SITE_DOMAIN: ${EXTRA_SITE_DOMAIN:-http://extra.invalid}
       EXTRA_SITE_PORT: ${EXTRA_SITE_PORT:-18081}
+      # Заметки (конец Caddyfile). Пусто — заглушка, которая ни на что не влияет
+      NOTES_DOMAIN: ${NOTES_DOMAIN:-http://notes.invalid}
     # host.docker.internal = шлюз моста Docker (172.17.0.1): через него Caddy видит порт второго сайта
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -77,6 +80,26 @@ services:
     depends_on:
       - api
     mem_limit: 256m
+    restart: unless-stopped
+    logging: *logs
+
+  notes:
+    # Заметки: холст с заметками и связями. Свой маленький сервер без зависимостей, база SQLite в data/notes.
+    # Вход только для тех, кого владелец добавил на странице «Доступ». Наружу не открыт: только через Caddy
+    build: ./notes
+    image: sky-guide-notes:local
+    environment:
+      DATA_DIR: /data
+      PORT: "3100"
+      NOTES_DOMAIN: ${NOTES_DOMAIN:-}
+      # Вход через Discord — то же приложение, что у сайта (можно заменить на странице «Настройки» заметок)
+      DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID:-}
+      DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET:-}
+    volumes:
+      - ./data/notes:/data
+    expose:
+      - "3100"
+    mem_limit: 128m
     restart: unless-stopped
     logging: *logs
 

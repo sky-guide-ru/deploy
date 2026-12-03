@@ -16,8 +16,8 @@ const service = name => {
   return m[1];
 };
 
-test('compose: четыре сервиса, updater только с профилем vps', () => {
-  for (const s of ['api', 'web', 'caddy', 'updater']) service(s);
+test('compose: пять сервисов, updater только с профилем vps', () => {
+  for (const s of ['api', 'web', 'caddy', 'notes', 'updater']) service(s);
   assert.doesNotMatch(compose, /^  app:/m, 'старый общий контейнер app');
   assert.match(service('updater'), /profiles: \["vps"\]/);
 });
@@ -37,6 +37,13 @@ test('compose: у каждого сервиса свой лимит памяти
     assert.match(service(s), /mem_limit: \d+m/, s);
     assert.doesNotMatch(service(s), /\.\/data:/, `${s} не должен видеть data/`);
   }
+  // Заметки видят только свою папку data/notes, наружу не открыты
+  const notes = service('notes');
+  assert.match(notes, /mem_limit: \d+m/);
+  assert.match(notes, /- \.\/data\/notes:\/data$/m);
+  assert.doesNotMatch(notes, /- \.\/data:/);
+  assert.doesNotMatch(notes, /ports:/);
+  assert.doesNotMatch(notes, /env_file/, 'заметкам не нужен весь .env с ключами сайта');
   assert.match(service('web'), /web_dist:\/out/);
   assert.match(service('caddy'), /web_dist:\/srv\/web:ro/);
 });
@@ -46,6 +53,13 @@ test('Caddyfile: /assets/* из тома, остальное в api', () => {
   assert.match(c, /handle \/assets\/\* \{[\s\S]*?root \* \/srv\/web[\s\S]*?file_server/);
   assert.match(c, /reverse_proxy api:3000/);
   assert.doesNotMatch(c, /app:3000/);
+});
+
+test('Caddyfile и updater: заметки на своём домене, по умолчанию заглушка', () => {
+  const c = read('Caddyfile').replace(/#.*$/gm, '');
+  assert.match(c, /\{\$NOTES_DOMAIN:http:\/\/notes\.invalid\} \{[\s\S]*?reverse_proxy notes:3100/);
+  assert.match(service('caddy'), /NOTES_DOMAIN: \$\{NOTES_DOMAIN:-http:\/\/notes\.invalid\}/);
+  assert.match(read('updater.sh'), /up -d --build --remove-orphans api web caddy notes/);
 });
 
 test('.env.example: все значения пустые', () => {

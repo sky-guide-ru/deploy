@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Заметки">
+  <!-- Парящий остров с маяком — как у Sky Guide -->
+  <path d="M32 22 56 34 32 46 8 34z" fill="#62d14b"/>
+  <path d="M8 34 32 46v6L8 40z" fill="#3fa437"/>
+  <path d="M56 34 32 46v6l24-12z" fill="#2e8a2a"/>
+  <path d="M8 40 32 52 56 40 44 54 32 62 20 54z" fill="#8b5a34"/>
+  <path d="M28 14h8l2 22h-12z" fill="#ededed"/>
+  <path d="M27.4 20h9.2l.5 5h-10.2z" fill="#ff7d6b"/>
+  <path d="M27 8h10v6H27z" fill="#ffd25a"/>
+  <path d="M26 6h12l-6-4z" fill="#ff7d6b"/>
+</svg>

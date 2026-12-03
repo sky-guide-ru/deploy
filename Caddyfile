@@ -80,3 +80,17 @@
 		header_up -X-Real-IP
 	}
 }
+
+# Заметки (notes/, NOTES_DOMAIN в .env, например notes.sky-guide.ru — A-запись на этот же сервер).
+# Пусто — заглушка http://notes.invalid, ни на что не влияет
+{$NOTES_DOMAIN:http://notes.invalid} {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	reverse_proxy notes:3100 {
+		header_up -CF-Connecting-IP
+		header_up -X-Real-IP
+	}
+}
