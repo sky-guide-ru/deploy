@@ -64,3 +64,19 @@
 		}
 	}
 }
+
+# Второй сайт владельца на этом же VPS (EXTRA_SITE_DOMAIN в .env). Он живёт в своём отдельном проекте Docker
+# и слушает порт только на шлюзе моста Docker (172.17.0.1:EXTRA_SITE_PORT), из интернета напрямую недоступен.
+# Caddy лишь выдаёт ему HTTPS и передаёт запросы. Пусто в .env — заглушка http://extra.invalid, ни на что не влияет;
+# если второй сайт не запущен, на его домене будет ошибка 502, а Sky Guide это не затрагивает
+{$EXTRA_SITE_DOMAIN} {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	reverse_proxy host.docker.internal:{$EXTRA_SITE_PORT} {
+		header_up -CF-Connecting-IP
+		header_up -X-Real-IP
+	}
+}
