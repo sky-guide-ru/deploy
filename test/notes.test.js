@@ -1,0 +1,123 @@
+// Заметки: первая настройка по одноразовой ссылке, вход только для своих, Discord по списку, защита от чужих запросов
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createApp } from '../notes/server.js';
+import { md } from '../notes/public/md.js';
+
+async function start(fetchMock) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'notes-'));
+  const logs = [];
+  const app = createApp({ dataDir: dir, env: { DISCORD_CLIENT_ID: '123456', DISCORD_CLIENT_SECRET: 's' }, log: m => logs.push(m), fetch: fetchMock });
+  await new Promise(r => app.server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  const jar = {};
+  const call = async (p, { method = 'GET', body, who = 'a', headers = {} } = {}) => {
+    const r = await fetch(base + p, {
+      method, redirect: 'manual',
+      headers: { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(jar[who] ? { Cookie: jar[who] } : {}), ...headers },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    for (const c of r.headers.getSetCookie()) {
+      const [kv] = c.split(';');
+      const [k, v] = kv.split('=');
+      const rest = (jar[who] || '').split('; ').filter(x => x && !x.startsWith(k + '='));
+      jar[who] = [...rest, ...(v ? [kv] : [])].join('; ');
+    }
+    let data = null;
+    try { data = await r.json(); } catch {}
+    return { status: r.status, data, location: r.headers.get('location') };
+  };
+  return { app, call, logs, jar, close: () => app.server.close() };
+}
+
+test('первая настройка: только по коду из журнала и только один раз', async t => {
+  const s = await start();
+  t.after(s.close);
+  assert.equal((await s.call('/api/state')).data.needsSetup, true);
+  const token = /setup#(\S+)/.exec(s.logs.join('\n'))[1];
+  assert.equal((await s.call('/api/setup', { method: 'POST', body: { token: 'wrong-token-wrong-token1', login: 'boss', password: '1234567890' } })).status, 403);
+  assert.equal((await s.call('/api/setup', { method: 'POST', body: { token, login: 'boss', password: 'short' } })).status, 400);
+  assert.equal((await s.call('/api/setup', { method: 'POST', body: { token, login: 'boss', password: 'long-enough-pass' } })).status, 200);
+  assert.equal((await s.call('/api/state')).data.user.role, 'owner');
+  assert.equal((await s.call('/api/setup', { method: 'POST', who: 'b', body: { token, login: 'evil', password: 'long-enough-pass' } })).status, 409);
+});
+
+test('без входа ничего не видно, неверный пароль — отказ, после 8 ошибок — пауза', async t => {
+  const s = await start();
+  t.after(s.close);
+  const token = /setup#(\S+)/.exec(s.logs.join('\n'))[1];
+  await s.call('/api/setup', { method: 'POST', body: { token, login: 'boss', password: 'long-enough-pass' } });
+  assert.equal((await s.call('/api/graph', { who: 'x' })).status, 401);
+  assert.equal((await s.call('/api/notes', { method: 'POST', who: 'x', body: { title: 'x' } })).status, 401);
+  for (let i = 0; i < 8; i++) assert.equal((await s.call('/api/login', { method: 'POST', who: 'x', body: { login: 'boss', password: 'nope' } })).status, 401);
+  assert.equal((await s.call('/api/login', { method: 'POST', who: 'x', body: { login: 'boss', password: 'long-enough-pass' } })).status, 429);
+});
+
+test('заметки и связи: создать, изменить, связать, удалить вместе со связями', async t => {
+  const s = await start();
+  t.after(s.close);
+  const token = /setup#(\S+)/.exec(s.logs.join('\n'))[1];
+  await s.call('/api/setup', { method: 'POST', body: { token, login: 'boss', password: 'long-enough-pass' } });
+  const a = (await s.call('/api/notes', { method: 'POST', body: { title: 'A', x: 1, y: 2 } })).data;
+  const b = (await s.call('/api/notes', { method: 'POST', body: { title: 'B', color: 'gold' } })).data;
+  assert.equal((await s.call(`/api/notes/${a.id}`, { method: 'PATCH', body: { body: '# hi', color: 'evil' } })).data.color, 'green');
+  assert.equal((await s.call('/api/links', { method: 'POST', body: { a: b.id, b: a.id } })).status, 200);
+  assert.equal((await s.call('/api/links', { method: 'POST', body: { a: a.id, b: a.id } })).status, 400);
+  let g = (await s.call('/api/graph')).data;
+  assert.deepEqual(g.links, [[a.id, b.id]]);
+  assert.equal(g.notes.find(n => n.id === a.id).body, '# hi');
+  await s.call(`/api/notes/${b.id}`, { method: 'DELETE' });
+  g = (await s.call('/api/graph')).data;
+  assert.equal(g.notes.length, 1);
+  assert.deepEqual(g.links, []);
+});
+
+test('запросы с чужого сайта и не-JSON не принимаются', async t => {
+  const s = await start();
+  t.after(s.close);
+  const token = /setup#(\S+)/.exec(s.logs.join('\n'))[1];
+  await s.call('/api/setup', { method: 'POST', body: { token, login: 'boss', password: 'long-enough-pass' } });
+  assert.equal((await s.call('/api/notes', { method: 'POST', body: { title: 'x' }, headers: { Origin: 'https://evil.example' } })).status, 403);
+  const r = await fetch(`http://127.0.0.1:${s.app.server.address().port}/api/notes`, { method: 'POST', headers: { Cookie: s.jar.a, 'Content-Type': 'text/plain' }, body: '{}' });
+  assert.equal(r.status, 415);
+});
+
+test('Discord: пускает только ник из списка, потом — по его ID; чужих не пускает', async t => {
+  let who = { id: '111', username: 'friend' };
+  const fetchMock = async u => ({ ok: true, json: async () => (String(u).includes('token') ? { access_token: 'x' } : who) });
+  const s = await start(fetchMock);
+  t.after(s.close);
+  const token = /setup#(\S+)/.exec(s.logs.join('\n'))[1];
+  await s.call('/api/setup', { method: 'POST', body: { token, login: 'boss', password: 'long-enough-pass' } });
+  const discordLogin = async name => {
+    const r = await s.call('/auth/discord', { who: name });
+    assert.match(r.location, /^https:\/\/discord\.com\/oauth2\/authorize\?/);
+    const state = new URL(r.location).searchParams.get('state');
+    return s.call(`/auth/discord/callback?code=c&state=${state}`, { who: name });
+  };
+  assert.equal((await discordLogin('f1')).location, '/?error=denied');
+  assert.equal((await s.call('/api/access/discord', { method: 'POST', body: { name: '@Friend' } })).status, 200);
+  assert.equal((await discordLogin('f2')).location, '/');
+  assert.equal((await s.call('/api/state', { who: 'f2' })).data.user.discord, 'friend');
+  // Участник не видит список доступа
+  assert.equal((await s.call('/api/access', { who: 'f2' })).status, 403);
+  // Ник освободился из списка: тот же ник с другим ID уже не войдёт, а прежний ID входит и после смены ника
+  who = { id: '222', username: 'friend' };
+  assert.equal((await discordLogin('f3')).location, '/?error=denied');
+  who = { id: '111', username: 'friend_new' };
+  assert.equal((await discordLogin('f4')).location, '/');
+  // Без state из cookie вход не проходит
+  assert.equal((await s.call('/auth/discord/callback?code=c&state=zzz', { who: 'f5' })).location, '/?error=discord-state');
+});
+
+test('Markdown: HTML из заметки не исполняется, опасные ссылки обезврежены', () => {
+  const h = md('<img src=x onerror=alert(1)>\n\n[x](javascript:alert(1)) **b** [[Другая]]\n\n- [x] done');
+  assert.doesNotMatch(h, /<img src=x/);
+  assert.doesNotMatch(h, /href="javascript:/);
+  assert.match(h, /<strong>b<\/strong>/);
+  assert.match(h, /class="wikilink" data-note="Другая"/);
+  assert.match(h, /class="task done"/);
+});

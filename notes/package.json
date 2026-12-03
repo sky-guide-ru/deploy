@@ -1,0 +1,7 @@
+{
+  "name": "@sky-guide/notes",
+  "private": true,
+  "type": "module",
+  "description": "Заметки: холст с заметками-узлами и связями, вход только для своих",
+  "scripts": { "start": "node server.js" }
+}

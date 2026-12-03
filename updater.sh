@@ -115,7 +115,7 @@ apply() { # apply имя изменённые_файлы → 0 удачно
     deploy)
       # Поменялись только тексты и проверки — на сервере применять нечего
       printf '%s\n' "$2" | grep -qvE '(\.md$|^docs/|^test/|^e2e/|^\.github/|^LICENSE$|^package\.json$)' || return 0
-      docker compose up -d --build --remove-orphans api web caddy || return 1
+      docker compose up -d --build --remove-orphans api web caddy notes || return 1
       if printf '%s\n' "$2" | grep -qx 'Caddyfile'; then caddy_reload || return 1; fi
       api_ok ;;
   esac
