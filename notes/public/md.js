@@ -12,9 +12,13 @@ function inline(s) {
   s = s.replace(/\[\[([^\]]{1,200})\]\]/g, (_, t) => `<a href="#" class="wikilink" data-note="${t}">${t}</a>`);
   s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, t, u) => `<a href="${safeUrl(u)}" target="_blank" rel="noopener noreferrer">${t}</a>`);
   s = s.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, (_, pre, u) => `${pre}<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
+  // Готовые ссылки и картинки прячем, чтобы _ и * в адресах не превращались в курсив
+  const tags = [];
+  s = s.replace(/<(a|img)\b[^>]*>(?:[^<]*<\/a>)?/g, t => { tags.push(t); return `\u0001${tags.length - 1}\u0001`; });
   s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/__([^_]+)__/g, '<strong>$1</strong>');
   s = s.replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>').replace(/(^|\W)_([^_\s][^_]*)_(?=\W|$)/g, '$1<em>$2</em>');
   s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+  s = s.replace(/\u0001(\d+)\u0001/g, (_, i) => tags[i]);
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(codes[i])}</code>`);
 }
 

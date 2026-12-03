@@ -128,7 +128,44 @@ test('Markdown: HTML из заметки не исполняется, опасн
   assert.match(h, /<strong>b<\/strong>/);
   assert.match(h, /class="wikilink" data-note="Другая"/);
   assert.match(h, /class="task done"/);
+  assert.match(md('https://ex.com/a_b_c и _курсив_'), /href="https:\/\/ex\.com\/a_b_c"[^>]*>https:\/\/ex\.com\/a_b_c<\/a> и <em>курсив<\/em>/);
   const t = md('| a | b |\n| --- | ---: |\n| 1 | <b>2</b> |');
   assert.match(t, /<th>a<\/th><th class="al-right">b<\/th>/);
   assert.match(t, /<td class="al-right">&lt;b&gt;2&lt;\/b&gt;<\/td>/);
+});
+
+test('совместная правка: чужой новый текст не затирается, мой уходит в историю; история хранит прежние версии', async t => {
+  const s = await start();
+  t.after(s.close);
+  const token = /setup#(\S+)/.exec(s.logs.join('\n'))[1];
+  await s.call('/api/setup', { method: 'POST', body: { token, login: 'boss', password: 'long-enough-pass' } });
+  await s.call('/api/access/users', { method: 'POST', body: { login: 'friend', password: 'friend-password' } });
+  await s.call('/api/login', { method: 'POST', who: 'f', body: { login: 'friend', password: 'friend-password' } });
+  const n = (await s.call('/api/notes', { method: 'POST', body: { title: 'N', body: 'v1' } })).data;
+  await new Promise(r => setTimeout(r, 5));
+  const fr = (await s.call(`/api/notes/${n.id}`, { method: 'PATCH', who: 'f', body: { body: 'друг', base: n.updated } })).data;
+  assert.equal(fr.body, 'друг');
+  // Владелец правил старую версию (base = n.updated) — конфликт, текст друга на месте
+  const c = await s.call(`/api/notes/${n.id}`, { method: 'PATCH', body: { body: 'мой', base: n.updated } });
+  assert.equal(c.status, 409);
+  assert.equal(c.data.note.body, 'друг');
+  const h = (await s.call(`/api/notes/${n.id}/history`)).data.map(v => v.body);
+  assert.ok(h.includes('v1') && h.includes('мой'), JSON.stringify(h));
+  // С актуальной базой сохраняется
+  assert.equal((await s.call(`/api/notes/${n.id}`, { method: 'PATCH', body: { body: 'мой', base: fr.updated } })).status, 200);
+});
+
+test('сброс входа владельца по одноразовой ссылке', async t => {
+  const s = await start();
+  t.after(s.close);
+  const token = /setup#(\S+)/.exec(s.logs.join('\n'))[1];
+  await s.call('/api/setup', { method: 'POST', body: { token, login: 'boss', password: 'long-enough-pass' } });
+  assert.equal((await s.call('/api/setup', { method: 'POST', who: 'x', body: { token, login: 'boss', password: 'new-password-1' } })).status, 409);
+  const r = s.app.newResetToken();
+  assert.equal((await s.call('/api/state', { who: 'x' })).data.reset, true);
+  assert.equal((await s.call('/api/setup', { method: 'POST', who: 'x', body: { token: r, login: 'boss2', password: 'new-password-1' } })).status, 200);
+  assert.equal((await s.call('/api/state', { who: 'x' })).data.user.role, 'owner');
+  assert.equal((await s.call('/api/graph')).status, 401, 'старые входы владельца закрыты');
+  assert.equal((await s.call('/api/login', { method: 'POST', who: 'y', body: { login: 'boss2', password: 'new-password-1' } })).status, 200);
+  assert.equal((await s.call('/api/setup', { method: 'POST', who: 'z', body: { token: r, login: 'evil', password: 'new-password-1' } })).status, 409);
 });

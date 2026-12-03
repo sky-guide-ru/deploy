@@ -10,7 +10,7 @@ async function api(path, { method = 'GET', body } = {}) {
   let data = null;
   try { data = await r.json(); } catch {}
   if (r.status === 401 && path !== '/api/login') { location.reload(); throw new Error('Нужно войти'); }
-  if (!r.ok) throw new Error(data?.error || `Ошибка ${r.status}`);
+  if (!r.ok) throw Object.assign(new Error(data?.error || `Ошибка ${r.status}`), { status: r.status, data });
   return data;
 }
 
@@ -51,7 +51,14 @@ async function boot() {
   if (err) msg.textContent = ERRORS[err] || 'Не удалось войти.';
 
   const token = location.hash.slice(1);
-  if (st.needsSetup) {
+  if (st.reset && location.pathname === '/setup' && token) {
+    $('#login-form').hidden = true;
+    $('#discord-box').hidden = true;
+    $('#setup-form').hidden = false;
+    $('#setup-form [name=name]').closest('label').hidden = true;
+    $('#setup-form button').textContent = 'Сохранить новый вход';
+    $('#auth-sub').textContent = 'Сброс входа владельца: задайте новый логин и пароль.';
+  } else if (st.needsSetup) {
     $('#login-form').hidden = true;
     if (location.pathname === '/setup' && token) {
       $('#setup-form').hidden = false;
@@ -226,11 +233,27 @@ function patch(id, fields, delay = 500) {
   setStatus('…');
   const t = setTimeout(async () => {
     pending.delete(id);
+    // base — какую версию правили: если её успел поменять другой человек, сервер не затрёт его текст
+    const body = ('title' in all || 'body' in all) && S.editing === id ? { ...all, base: S.editBase } : all;
     try {
-      await api(`/api/notes/${id}`, { method: 'PATCH', body: all });
+      const saved = await api(`/api/notes/${id}`, { method: 'PATCH', body });
+      if (S.editing === id) S.editBase = Math.max(S.editBase || 0, saved.updated);
       S.version = -1; // следующий опрос заберёт свежую версию
       setStatus('Сохранено');
-    } catch (e) { setStatus(''); toast('Не сохранилось: ' + e.message); }
+    } catch (e) {
+      setStatus('');
+      if (e.status === 409 && e.data?.note) {
+        const fresh = e.data.note;
+        S.notes.set(id, { ...S.notes.get(id), ...fresh });
+        if (S.editing === id) {
+          $('#ed-title').value = fresh.title; $('#ed-body').value = fresh.body;
+          $('#ed-preview').innerHTML = md(fresh.body); markMissing($('#ed-preview'));
+          S.editBase = fresh.updated;
+        }
+        renderAll();
+        toast('Заметку только что изменил другой человек — показана его версия, ваш текст в «Истории»');
+      } else toast('Не сохранилось: ' + e.message);
+    }
   }, delay);
   pending.set(id, { t, fields: all });
 }
@@ -571,6 +594,25 @@ function bindEditor() {
     if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'ы')) { e.preventDefault(); const n = S.notes.get(S.editing); if (n) patch(n.id, {}, 0); }
   });
   $('#ed-delete').addEventListener('click', () => deleteNote(S.editing));
+  $('#ed-history').addEventListener('click', async e => {
+    const id = S.editing; if (!id) return;
+    const btn = e.currentTarget.getBoundingClientRect();
+    try {
+      const list = await api(`/api/notes/${id}/history`);
+      if (!list.length) { toast('Прежних версий пока нет'); return; }
+      showMenu(btn.left, btn.bottom + 6, list.slice(0, 20).map(v => ({
+        label: `${new Date(v.at).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}${v.byName ? ' · ' + v.byName : ''} — ${(v.body.split('\n').find(l => l.trim()) || v.title || 'пусто').replace(/^#+\s*/, '').slice(0, 50)}`,
+        run: () => {
+          if (S.editing !== id) return;
+          const n = S.notes.get(id);
+          $('#ed-title').value = n.title = v.title; $('#ed-body').value = n.body = v.body;
+          $('#ed-preview').innerHTML = md(v.body); markMissing($('#ed-preview'));
+          renderNode(n); patch(id, { title: v.title, body: v.body }, 0);
+          toast('Версия возвращена, текущая сохранена в истории');
+        },
+      })));
+    } catch (x) { toast(x.message); }
+  });
   $('#view-edit').addEventListener('click', () => openEditor(S.selected));
   document.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => {
     if (b.closest('#settings')) $('#settings').hidden = true; else closePanels();
