@@ -304,6 +304,27 @@ export function createApp(opts = {}) {
         bump();
         return send(res, 200, cleanNote(db.prepare('SELECT * FROM notes WHERE id = ?').get(Number(r.lastInsertRowid))));
       }
+      if (p === '/api/notes/restore' && method === 'POST') {
+        const b = await readJson(req);
+        const n = b.note || {};
+        const id = Number(n.id);
+        if (!Number.isInteger(id) || id <= 0) return send(res, 400, { error: 'Неверная заметка' });
+        if (db.prepare('SELECT 1 FROM notes WHERE id = ?').get(id)) return send(res, 409, { error: 'Заметка уже есть' });
+        db.prepare('INSERT INTO notes (id, title, body, x, y, color, updated, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(id, str(n.title, 200), str(n.body, 200000), num(n.x, 0), num(n.y, 0), COLORS.includes(n.color) ? n.color : 'green', Date.now(), me.id);
+        for (const l of Array.isArray(b.links) ? b.links.slice(0, 500) : []) {
+          const [a, c] = [Number(l?.[0]), Number(l?.[1])].sort((x, y) => x - y);
+          if (a !== c && db.prepare('SELECT COUNT(*) AS k FROM notes WHERE id IN (?, ?)').get(a, c).k === 2) db.prepare('INSERT OR IGNORE INTO links (a, b) VALUES (?, ?)').run(a, c);
+        }
+        bump();
+        return send(res, 200, cleanNote(db.prepare('SELECT * FROM notes WHERE id = ?').get(id)));
+      }
+      if (p === '/api/export' && method === 'GET') {
+        const g = graph();
+        const day = new Date().toISOString().slice(0, 10);
+        return send(res, 200, JSON.stringify({ exported: new Date().toISOString(), notes: g.notes.map(({ updatedByName, updatedBy, ...n }) => n), links: g.links }, null, 2),
+          { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="notes-${day}.json"` });
+      }
       let m;
       if ((m = /^\/api\/notes\/(\d+)$/.exec(p))) {
         const id = Number(m[1]);
@@ -325,9 +346,11 @@ export function createApp(opts = {}) {
           return send(res, 200, cleanNote(db.prepare('SELECT * FROM notes WHERE id = ?').get(id)));
         }
         if (method === 'DELETE') {
+          // В ответе — заметка и её связи: по кнопке «Вернуть» сайт присылает их обратно (/api/notes/restore)
+          const links = db.prepare('SELECT a, b FROM links WHERE a = ? OR b = ?').all(id, id).map(l => [l.a, l.b]);
           db.prepare('DELETE FROM notes WHERE id = ?').run(id);
           bump();
-          return send(res, 200, { ok: true });
+          return send(res, 200, { ok: true, note: cleanNote(n), links });
         }
       }
       if (p === '/api/links' && (method === 'POST' || method === 'DELETE')) {

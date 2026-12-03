@@ -69,10 +69,18 @@ test('заметки и связи: создать, изменить, связа
   let g = (await s.call('/api/graph')).data;
   assert.deepEqual(g.links, [[a.id, b.id]]);
   assert.equal(g.notes.find(n => n.id === a.id).body, '# hi');
-  await s.call(`/api/notes/${b.id}`, { method: 'DELETE' });
+  const del = (await s.call(`/api/notes/${b.id}`, { method: 'DELETE' })).data;
   g = (await s.call('/api/graph')).data;
   assert.equal(g.notes.length, 1);
   assert.deepEqual(g.links, []);
+  // «Вернуть»: заметка с тем же id и связями
+  assert.equal((await s.call('/api/notes/restore', { method: 'POST', body: { note: del.note, links: del.links } })).data.id, b.id);
+  g = (await s.call('/api/graph')).data;
+  assert.equal(g.notes.find(n => n.id === b.id).color, 'gold');
+  assert.deepEqual(g.links, [[a.id, b.id]]);
+  assert.equal((await s.call('/api/notes/restore', { method: 'POST', body: { note: del.note } })).status, 409);
+  const exp = await s.call('/api/export');
+  assert.equal(exp.data.notes.length, 2);
 });
 
 test('запросы с чужого сайта и не-JSON не принимаются', async t => {
@@ -120,4 +128,7 @@ test('Markdown: HTML из заметки не исполняется, опасн
   assert.match(h, /<strong>b<\/strong>/);
   assert.match(h, /class="wikilink" data-note="Другая"/);
   assert.match(h, /class="task done"/);
+  const t = md('| a | b |\n| --- | ---: |\n| 1 | <b>2</b> |');
+  assert.match(t, /<th>a<\/th><th class="al-right">b<\/th>/);
+  assert.match(t, /<td class="al-right">&lt;b&gt;2&lt;\/b&gt;<\/td>/);
 });

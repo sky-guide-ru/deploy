@@ -15,10 +15,15 @@ async function api(path, { method = 'GET', body } = {}) {
 }
 
 let toastTimer;
-function toast(text) {
+function toast(text, action) {
   const t = $('#toast');
   t.textContent = text; t.hidden = false;
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 2600);
+  if (action) {
+    const b = el('button', '', action.label); b.type = 'button';
+    b.addEventListener('click', () => { t.hidden = true; action.run(); });
+    t.append(b);
+  }
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, action ? 8000 : 2600);
 }
 
 // ---------------------------------------------------------------- вход
@@ -188,6 +193,18 @@ function setGraph(g) {
   S.notes = new Map(g.notes.map(n => [n.id, n]));
   // Открытую в редакторе заметку не перетираем тем, что пришло с сервера, пока она не сохранена
   if (editing && S.notes.has(editing.id) && pending.has(editing.id)) S.notes.set(editing.id, { ...S.notes.get(editing.id), title: editing.title, body: editing.body, color: editing.color });
+  else if (editing && S.notes.has(editing.id)) {
+    // Заметку, открытую в редакторе, поменял другой человек, а здесь ничего не набрано — подтягиваем его версию
+    const fresh = S.notes.get(editing.id);
+    if (fresh.updated > (S.editBase || 0) && fresh.updatedBy !== S.me?.id && (fresh.body !== $('#ed-body').value || fresh.title !== $('#ed-title').value)) {
+      const ta = $('#ed-body'), pos = ta.selectionStart;
+      ta.value = fresh.body; $('#ed-title').value = fresh.title;
+      ta.setSelectionRange(Math.min(pos, ta.value.length), Math.min(pos, ta.value.length));
+      $('#ed-preview').innerHTML = md(fresh.body); markMissing($('#ed-preview'));
+      toast(`${fresh.updatedByName || 'Кто-то'} изменил(а) эту заметку — показана свежая версия`);
+    }
+    S.editBase = Math.max(S.editBase || 0, fresh.updated);
+  }
   S.links = g.links;
   S.version = g.version;
   if (S.selected && !S.notes.has(S.selected)) closePanels();
@@ -238,14 +255,24 @@ async function createNote(x, y, edit = true) {
 
 async function deleteNote(id) {
   const n = S.notes.get(id);
-  if (!n || !confirmInline(`Удалить заметку «${n.title || 'Без названия'}»?`)) return;
-  clearTimeout(pending.get(id)?.t); pending.delete(id);
+  if (!n) return;
+  // Несохранённое в редакторе сначала отправляем, чтобы «Вернуть» вернуло последнюю версию
+  const p = pending.get(id);
+  clearTimeout(p?.t); pending.delete(id);
   try {
-    await api(`/api/notes/${id}`, { method: 'DELETE' });
+    if (p) await api(`/api/notes/${id}`, { method: 'PATCH', body: p.fields });
+    const r = await api(`/api/notes/${id}`, { method: 'DELETE' });
     S.notes.delete(id);
     S.links = S.links.filter(l => !l.includes(id));
     closePanels();
     renderAll();
+    toast(`Заметка «${n.title || 'Без названия'}» удалена`, { label: 'Вернуть', run: async () => {
+      try {
+        const back = await api('/api/notes/restore', { method: 'POST', body: { note: r.note, links: r.links } });
+        S.notes.set(back.id, back); S.links.push(...r.links.filter(l => S.notes.has(l[0]) && S.notes.has(l[1])));
+        renderAll(); openView(back.id);
+      } catch (e) { toast(e.message); }
+    } });
   } catch (e) { toast(e.message); }
 }
 // Обычное окно подтверждения браузера: удаление — редкое действие, отдельный диалог здесь лишний
@@ -270,8 +297,34 @@ function fillView(n) {
   $('#view-body').innerHTML = n.body.trim() ? md(n.body) : '<p class="empty-body">Описания пока нет. Правый клик по заметке или «Редактировать» — добавить.</p>';
   const when = n.updated ? new Date(n.updated).toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) : '';
   const links = S.links.filter(l => l.includes(n.id)).length;
+  fillRel(n);
+  markMissing($('#view-body'));
   $('#view-meta').textContent = [when && `Изменено ${when}${n.updatedByName ? ' · ' + n.updatedByName : ''}`, `связей: ${links}`].filter(Boolean).join(' · ');
 }
+// Связанные заметки и те, что ссылаются на эту через [[Название]] — кнопками внизу описания
+function fillRel(n) {
+  const box = $('#view-rel');
+  box.textContent = '';
+  const linked = S.links.filter(l => l.includes(n.id)).map(l => S.notes.get(l[0] === n.id ? l[1] : l[0])).filter(Boolean);
+  const t = n.title.trim().toLowerCase();
+  const mentions = t ? [...S.notes.values()].filter(x => x.id !== n.id && !linked.includes(x) && x.body.toLowerCase().includes(`[[${t}]]`)) : [];
+  const add = (label, list) => {
+    if (!list.length) return;
+    box.append(el('span', 'lbl', label));
+    for (const x of list) {
+      const b = el('button', '', x.title || 'Без названия'); b.type = 'button'; b.dataset.c = x.color;
+      b.addEventListener('click', () => { openView(x.id); centerOn(x); });
+      box.append(b);
+    }
+  };
+  add('Связаны', linked);
+  add('Упоминают эту заметку', mentions);
+}
+function markMissing(root) {
+  const titles = new Set([...S.notes.values()].map(x => x.title.trim().toLowerCase()));
+  root.querySelectorAll('a.wikilink').forEach(a => { a.classList.toggle('missing', !titles.has(a.dataset.note.trim().toLowerCase())); a.title = a.classList.contains('missing') ? 'Такой заметки нет — нажмите, чтобы создать' : ''; });
+}
+
 function openView(id) {
   const n = S.notes.get(id);
   if (!n) return;
@@ -295,6 +348,8 @@ function openEditor(id) {
   $('#ed-title').value = n.title;
   $('#ed-body').value = n.body;
   $('#ed-preview').innerHTML = md(n.body);
+  markMissing($('#ed-preview'));
+  S.editBase = n.updated;
   setStatus('');
   $('#ed-colors').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.c === n.color));
   ed.hidden = false;
@@ -310,8 +365,16 @@ function closePanels() {
 function openWiki(title) {
   const t = title.trim().toLowerCase();
   const n = [...S.notes.values()].find(x => x.title.trim().toLowerCase() === t);
-  if (n) { openView(n.id); centerOn(n); }
-  else toast(`Заметки «${title}» нет`);
+  if (n) { openView(n.id); centerOn(n); return; }
+  // Нет такой — создаём рядом с текущей и сразу связываем
+  const from = S.notes.get(S.editing || S.selected);
+  const x = (from?.x ?? 0) + 220, y = (from?.y ?? 0) + 90 + Math.random() * 40;
+  api('/api/notes', { method: 'POST', body: { title: title.trim().slice(0, 200), x: Math.round(x), y: Math.round(y) } }).then(async c => {
+    S.notes.set(c.id, c); renderAll();
+    if (from) await link(from.id, c.id);
+    toast(`Создана заметка «${c.title}»`);
+    if (!S.editing) { openView(c.id); centerOn(c); } else markMissing($('#ed-preview'));
+  }).catch(e => toast(e.message));
 }
 
 // ---------------------------------------------------------------- меню
@@ -493,10 +556,19 @@ function bindEditor() {
   $('#ed-body').addEventListener('input', e => {
     const n = S.notes.get(S.editing); if (!n) return;
     n.body = e.target.value; renderNode(n); patch(n.id, { body: n.body }, 700);
-    clearTimeout(prevTimer); prevTimer = setTimeout(() => { $('#ed-preview').innerHTML = md(n.body); }, 80);
+    clearTimeout(prevTimer); prevTimer = setTimeout(() => { $('#ed-preview').innerHTML = md(n.body); markMissing($('#ed-preview')); }, 80);
   });
   $('#ed-body').addEventListener('keydown', e => {
     if (e.key === 'Tab') { e.preventDefault(); document.execCommand('insertText', false, '  '); }
+    const wrap = m => {
+      e.preventDefault();
+      const ta = e.target, a = ta.selectionStart, b = ta.selectionEnd, sel = ta.value.slice(a, b);
+      document.execCommand('insertText', false, m + sel + m);
+      if (!sel) ta.setSelectionRange(a + m.length, a + m.length);
+    };
+    if ((e.ctrlKey || e.metaKey) && (e.key === 'b' || e.key === 'и')) wrap('**');
+    if ((e.ctrlKey || e.metaKey) && (e.key === 'i' || e.key === 'ш')) wrap('*');
+    if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'ы')) { e.preventDefault(); const n = S.notes.get(S.editing); if (n) patch(n.id, {}, 0); }
   });
   $('#ed-delete').addEventListener('click', () => deleteNote(S.editing));
   $('#view-edit').addEventListener('click', () => openEditor(S.selected));

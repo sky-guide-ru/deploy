@@ -138,6 +138,18 @@ input::placeholder, textarea::placeholder { color: #666; }
 .md img { max-width: 100%; border-radius: 8px; }
 .md strong { color: var(--text); }
 .md a.wikilink { color: var(--gold); text-decoration: none; border-bottom: 1px dashed rgba(255,210,90,.5); }
+.md .table { overflow-x: auto; margin: 10px 0; }
+.md table { border-collapse: collapse; font-size: 14px; min-width: 50%; }
+.md th, .md td { border: 1px solid var(--card-b); padding: 6px 10px; text-align: left; }
+.md th { background: var(--card2); color: var(--text); font-weight: 600; }
+.md .al-center { text-align: center; } .md .al-right { text-align: right; }
+.md a.wikilink.missing { color: var(--muted); border-bottom-color: rgba(143,143,143,.5); }
+.rel { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px; border-top: 1px solid var(--card-b); }
+.rel:empty { display: none; }
+.rel .lbl { font-size: 12px; color: var(--muted); width: 100%; }
+.rel button { border: 1px solid var(--c, var(--line2)); background: var(--bg2); border-radius: 999px; padding: 3px 10px; font-size: 13px; cursor: pointer; color: var(--text2); }
+.rel button:hover { background: var(--card2); color: var(--text); }
+.toast button { margin-left: 12px; background: none; border: 0; color: var(--gold); font-weight: 600; cursor: pointer; padding: 0; }
 .md .empty-body { color: var(--muted); font-style: italic; }
 
 /* --- окна --- */

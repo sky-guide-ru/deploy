@@ -69,6 +69,7 @@
         <button class="btn ghost sm icon" data-close type="button" aria-label="Закрыть">✕</button>
       </div>
       <div class="md" id="view-body"></div>
+      <div class="rel" id="view-rel"></div>
       <div class="panel-foot muted" id="view-meta"></div>
     </aside>
 
@@ -104,6 +105,9 @@
               <input name="password" type="password" placeholder="Новый пароль (от 10)" minlength="10" autocomplete="new-password" required>
               <button class="btn sm" type="submit">Сохранить</button>
             </form>
+            <div class="row-form">
+              <a class="btn sm" href="/api/export" download>Скачать все заметки (JSON)</a>
+            </div>
             <div class="row-form">
               <a class="btn sm discord" id="link-discord" href="/auth/discord?link=1">Привязать Discord</a>
               <button class="btn ghost sm" id="unlink-discord" type="button" hidden>Отвязать Discord</button>
