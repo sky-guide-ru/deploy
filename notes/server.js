@@ -148,6 +148,11 @@ export function createApp(opts = {}) {
     return [...ids];
   }
   const NICK = /^[A-Za-z0-9_]{1,16}$/;
+  // Ник на сайте для Discord ID: привязка на /discord или вход через Discord на сайте
+  const siteNickForDiscord = id => {
+    const n = readSite('discord-links.json')?.[id]?.name || readSite('public-accounts.json')?.accounts?.[id]?.name || '';
+    return NICK.test(n) ? n : null;
+  };
   // Аккаунт «Заметок» для ника с сайта: по нику; иначе по привязке Discord (ник запоминается);
   // иначе ник из списка «Пустить по нику с сайта» — тогда аккаунт создаётся
   function notesUserForNick(nick) {
@@ -161,8 +166,11 @@ export function createApp(opts = {}) {
     // Аккаунты сайта с паролем заводит только владелец, так что совпадение ника — это тот же человек
     const same = db.prepare('SELECT * FROM users WHERE site_nick IS NULL AND (login = ? COLLATE NOCASE OR discord_name = ? COLLATE NOCASE OR name = ? COLLATE NOCASE)').all(nick, nick, nick);
     if (same.length === 1) { db.prepare('UPDATE users SET site_nick = ? WHERE id = ?').run(nick, same[0].id); return { ...same[0], site_nick: nick }; }
-    // Ещё не входил через Discord, но его ник Discord в списке «Пустить по Discord» совпадает с ником сайта
-    if (db.prepare('SELECT 1 FROM allow_discord WHERE name = ?').get(nick)) db.prepare('INSERT OR IGNORE INTO allow_site (nick, added) VALUES (?, ?)').run(nick, Date.now());
+    // Ещё не входил через Discord, но он в списке «Пустить по Discord»: ник Discord совпадает с ником сайта
+    // или Discord этого человека привязан к его нику на сайте
+    const discordNames = Object.values(readSite('public-accounts.json')?.accounts || {})
+      .filter(a => String(a?.name || '').toLowerCase() === nick.toLowerCase()).map(a => String(a.username || '').toLowerCase());
+    if (db.prepare('SELECT 1 FROM allow_discord WHERE name = ?').get(nick) || discordNames.some(n => db.prepare('SELECT 1 FROM allow_discord WHERE name = ?').get(n))) db.prepare('INSERT OR IGNORE INTO allow_site (nick, added) VALUES (?, ?)').run(nick, Date.now());
     if (db.prepare('SELECT 1 FROM allow_site WHERE nick = ?').get(nick)) {
       const r = db.prepare('INSERT INTO users (site_nick, name, role, created) VALUES (?, ?, ?, ?)').run(nick, nick, 'member', Date.now());
       db.prepare('DELETE FROM allow_site WHERE nick = ?').run(nick);
@@ -381,6 +389,22 @@ export function createApp(opts = {}) {
         return redirect(res, '/?linked=1', { 'Set-Cookie': clear });
       }
       let u = holder;
+      // Тот же человек уже входил ником с сайта (или его ник в списке «Пустить по нику с сайта»):
+      // Discord привязывается к этому же аккаунту по связке Discord → ник на sky-guide.ru
+      if (!u && siteOn()) {
+        const nick = siteNickForDiscord(did);
+        const bySite = nick ? db.prepare('SELECT * FROM users WHERE site_nick = ? AND discord_id IS NULL').get(nick) : null;
+        if (bySite) {
+          db.prepare('UPDATE users SET discord_id = ?, discord_name = ? WHERE id = ?').run(did, dname, bySite.id);
+          db.prepare('DELETE FROM allow_discord WHERE name = ?').run(dname);
+          u = { ...bySite, discord_id: did, discord_name: dname };
+        } else if (nick && db.prepare('SELECT 1 FROM allow_site WHERE nick = ?').get(nick)) {
+          const r = db.prepare('INSERT INTO users (discord_id, discord_name, site_nick, name, role, created) VALUES (?, ?, ?, ?, ?, ?)').run(did, dname, nick, nick, 'member', Date.now());
+          db.prepare('DELETE FROM allow_site WHERE nick = ?').run(nick);
+          db.prepare('DELETE FROM allow_discord WHERE name = ?').run(dname);
+          u = db.prepare('SELECT * FROM users WHERE id = ?').get(Number(r.lastInsertRowid));
+        }
+      }
       if (u) {
         if (u.discord_name !== dname) db.prepare('UPDATE users SET discord_name = ? WHERE id = ?').run(dname, u.id);
       } else if (dname && db.prepare('SELECT 1 FROM allow_discord WHERE name = ?').get(dname)) {
