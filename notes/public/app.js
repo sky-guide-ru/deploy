@@ -172,18 +172,37 @@ function renderNode(n) {
   return d;
 }
 
+// Связь — плавная кривая от боковой точки одной заметки к боковой точке другой: входит в заметку ровно по центру её края.
+const SVG_NS = 'http://www.w3.org/2000/svg';
+function nodeHalf(id) {
+  const d = document.querySelector(`.node[data-id="${id}"]`);
+  return d ? d.offsetWidth / 2 : 60;
+}
+// s1, s2 — в какую сторону кривая выходит из точки: 1 вправо, -1 влево
+function curve(x1, y1, s1, x2, y2, s2) {
+  const k = Math.min(160, Math.max(36, Math.abs(x2 - x1) / 2, Math.abs(y2 - y1) / 4));
+  return `M${x1},${y1} C${x1 + s1 * k},${y1} ${x2 + s2 * k},${y2} ${x2},${y2}`;
+}
+function edgePath(A, B) {
+  const ha = nodeHalf(A.id), hb = nodeHalf(B.id);
+  // заметки одна над другой — дуга сбоку, а не петля вокруг заметки
+  if (Math.abs(B.x - A.x) < ha + hb) return curve(A.x + ha, A.y, 1, B.x + hb, B.y, 1);
+  const s = B.x >= A.x ? 1 : -1;
+  return curve(A.x + s * ha, A.y, s, B.x - s * hb, B.y, -s);
+}
+
 function renderEdges() {
   const svg = $('#edges');
   svg.textContent = '';
-  const ns = 'http://www.w3.org/2000/svg';
   for (const [a, b] of S.links) {
     const A = S.notes.get(a), B = S.notes.get(b);
     if (!A || !B) continue;
     const on = [a, b].includes(S.selected) || [a, b].includes(S.editing);
     const sel = S.selEdge && S.selEdge[0] === a && S.selEdge[1] === b;
-    const hit = document.createElementNS(ns, 'line');
-    const line = document.createElementNS(ns, 'line');
-    for (const l of [hit, line]) { l.setAttribute('x1', A.x); l.setAttribute('y1', A.y); l.setAttribute('x2', B.x); l.setAttribute('y2', B.y); }
+    const hit = document.createElementNS(SVG_NS, 'path');
+    const line = document.createElementNS(SVG_NS, 'path');
+    const d = edgePath(A, B);
+    hit.setAttribute('d', d); line.setAttribute('d', d);
     hit.classList.add('hit');
     hit.dataset.a = a; hit.dataset.b = b;
     if (on) line.classList.add('on');
@@ -444,19 +463,19 @@ function bindBoard() {
     }
     const handle = e.target.closest('.h');
     const node = e.target.closest('.node');
-    const hit = e.target.closest('line.hit');
+    const hit = e.target.closest('path.hit');
     b.setPointerCapture(e.pointerId);
     if (handle && node) {
       const id = Number(node.dataset.id);
       act = { kind: 'link', id };
       b.classList.add('linking');
-      const ns = 'http://www.w3.org/2000/svg';
-      act.line = document.createElementNS(ns, 'line');
-      act.line.classList.add('draft');
       const n = S.notes.get(id);
-      act.line.setAttribute('x1', n.x); act.line.setAttribute('y1', n.y);
+      act.side = handle.classList.contains('l') ? -1 : 1;
+      act.x = n.x + act.side * nodeHalf(id); act.y = n.y;
+      act.line = document.createElementNS(SVG_NS, 'path');
+      act.line.classList.add('draft');
       const w = toWorld(e.clientX, e.clientY);
-      act.line.setAttribute('x2', w.x); act.line.setAttribute('y2', w.y);
+      act.line.setAttribute('d', curve(act.x, act.y, act.side, w.x, w.y, -act.side));
       $('#edges').append(act.line);
     } else if (node) {
       const id = Number(node.dataset.id);
@@ -502,7 +521,7 @@ function bindBoard() {
       renderNode(n); renderEdges();
     } else if (act.kind === 'link') {
       const w = toWorld(e.clientX, e.clientY);
-      act.line.setAttribute('x2', w.x); act.line.setAttribute('y2', w.y);
+      act.line.setAttribute('d', curve(act.x, act.y, act.side, w.x, w.y, -act.side));
       document.querySelectorAll('.node.target').forEach(d => d.classList.remove('target'));
       const t = nodeAt(e.clientX, e.clientY);
       if (t && Number(t.dataset.id) !== act.id) t.classList.add('target');
@@ -578,7 +597,7 @@ function bindEditor() {
   }
   $('#ed-title').addEventListener('input', e => {
     const n = S.notes.get(S.editing); if (!n) return;
-    n.title = e.target.value; renderNode(n); patch(n.id, { title: n.title });
+    n.title = e.target.value; renderNode(n); renderEdges(); patch(n.id, { title: n.title });
   });
   let prevTimer;
   $('#ed-body').addEventListener('input', e => {
@@ -612,7 +631,7 @@ function bindEditor() {
           const n = S.notes.get(id);
           $('#ed-title').value = n.title = v.title; $('#ed-body').value = n.body = v.body;
           $('#ed-preview').innerHTML = md(v.body); markMissing($('#ed-preview'));
-          renderNode(n); patch(id, { title: v.title, body: v.body }, 0);
+          renderNode(n); renderEdges(); patch(id, { title: v.title, body: v.body }, 0);
           toast('Версия возвращена, текущая сохранена в истории');
         },
       })));

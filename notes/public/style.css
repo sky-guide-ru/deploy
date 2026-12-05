@@ -73,11 +73,11 @@ input::placeholder, textarea::placeholder { color: #666; }
 .board.panning { cursor: grabbing; }
 .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
 .edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
-.edges line { stroke: #4a4a4a; stroke-width: 2; stroke-linecap: round; }
-.edges line.hit { stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer; }
-.edges line.hit:hover + line, .edges line.sel { stroke: var(--gold); }
-.edges line.on { stroke: #7a7a7a; }
-.edges line.draft { stroke: var(--gold); stroke-dasharray: 6 6; }
+.edges path { fill: none; stroke: #4a4a4a; stroke-width: 2; stroke-linecap: round; }
+.edges path.hit { stroke: transparent; stroke-width: 14; pointer-events: stroke; cursor: pointer; }
+.edges path.hit:hover + path, .edges path.sel { stroke: var(--gold); }
+.edges path.on { stroke: #7a7a7a; }
+.edges path.draft { stroke: var(--gold); stroke-dasharray: 6 6; }
 
 .node { position: absolute; transform: translate(-50%, -50%); min-width: 120px; max-width: 240px; padding: 12px 22px;
   border-radius: 999px; background: var(--card); border: 1.5px solid var(--c, var(--accent)); color: var(--text);
