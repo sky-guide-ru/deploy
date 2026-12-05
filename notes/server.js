@@ -157,9 +157,16 @@ export function createApp(opts = {}) {
       u = db.prepare('SELECT * FROM users WHERE discord_id = ?').get(id);
       if (u && !u.site_nick) { db.prepare('UPDATE users SET site_nick = ? WHERE id = ?').run(nick, u.id); return { ...u, site_nick: nick }; }
     }
+    // Привязки Discord на сайте нет: тот же ник у ровно одного человека из списка (логин, ник Discord или имя).
+    // Аккаунты сайта с паролем заводит только владелец, так что совпадение ника — это тот же человек
+    const same = db.prepare('SELECT * FROM users WHERE site_nick IS NULL AND (login = ? COLLATE NOCASE OR discord_name = ? COLLATE NOCASE OR name = ? COLLATE NOCASE)').all(nick, nick, nick);
+    if (same.length === 1) { db.prepare('UPDATE users SET site_nick = ? WHERE id = ?').run(nick, same[0].id); return { ...same[0], site_nick: nick }; }
+    // Ещё не входил через Discord, но его ник Discord в списке «Пустить по Discord» совпадает с ником сайта
+    if (db.prepare('SELECT 1 FROM allow_discord WHERE name = ?').get(nick)) db.prepare('INSERT OR IGNORE INTO allow_site (nick, added) VALUES (?, ?)').run(nick, Date.now());
     if (db.prepare('SELECT 1 FROM allow_site WHERE nick = ?').get(nick)) {
       const r = db.prepare('INSERT INTO users (site_nick, name, role, created) VALUES (?, ?, ?, ?)').run(nick, nick, 'member', Date.now());
       db.prepare('DELETE FROM allow_site WHERE nick = ?').run(nick);
+      db.prepare('DELETE FROM allow_discord WHERE name = ?').run(nick);
       log('новый участник вошёл с аккаунтом сайта');
       return db.prepare('SELECT * FROM users WHERE id = ?').get(Number(r.lastInsertRowid));
     }
@@ -309,6 +316,11 @@ export function createApp(opts = {}) {
         if (!checkSitePass(pass, su?.hash || DUMMY_SITE) || !su?.hash) { fail(key); fail(lkey); return send(res, 401, { error: 'Неверный ник или пароль от sky-guide.ru' }); }
         if (su.mustChange) return send(res, 403, { error: 'Пароль временный: сначала войдите на sky-guide.ru и задайте свой' });
         u = notesUserForNick(su.name);
+        // Владелец сайта — владелец «Заметок», без настроек
+        if (!u && su.role === 'admin') {
+          const o = db.prepare("SELECT * FROM users WHERE role = 'owner' AND site_nick IS NULL ORDER BY id LIMIT 1").get();
+          if (o) { db.prepare('UPDATE users SET site_nick = ? WHERE id = ?').run(su.name, o.id); u = { ...o, site_nick: su.name }; }
+        }
         if (!u) { fail(key); return send(res, 403, { error: 'Этого аккаунта нет в списке доступа «Заметок»' }); }
       } else {
         u = login ? db.prepare('SELECT * FROM users WHERE login = ?').get(login) : null;
