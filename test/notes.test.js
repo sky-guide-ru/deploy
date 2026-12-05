@@ -206,6 +206,26 @@ test('ник с сайта совпадает с ником Discord челове
   assert.equal(ol.data.user.role, 'owner');
 });
 
+test('ник Discord не похож на ник сайта: вошёл паролем сайта, потом через Discord — один аккаунт', async t => {
+  const site = fs.mkdtempSync(path.join(os.tmpdir(), 'site-'));
+  fs.writeFileSync(path.join(site, 'users.json'), JSON.stringify({ users: [{ name: 'Pal4ik', role: 'friend', hash: siteHash('site-pass-1') }] }));
+  fs.writeFileSync(path.join(site, 'public-accounts.json'), JSON.stringify({ accounts: { 555: { discordId: '555', username: '.pal', name: 'Pal4ik' } }, sessions: {} }));
+  const fetchMock = async u => ({ ok: true, json: async () => (String(u).includes('token') ? { access_token: 'x' } : { id: '555', username: '.pal' }) });
+  const s = await start(fetchMock, { siteDir: site });
+  t.after(s.close);
+  const token = /setup#(\S+)/.exec(s.logs.join('\n'))[1];
+  await s.call('/api/setup', { method: 'POST', body: { token, login: 'boss', password: 'long-enough-pass' } });
+  await s.call('/api/access/discord', { method: 'POST', body: { name: '.pal' } });
+  // В списке только ник Discord «.pal», но на сайте этот Discord привязан к Pal4ik — пускает
+  assert.equal((await s.call('/api/login', { method: 'POST', who: 'fp', body: { login: 'Pal4ik', password: 'site-pass-1' } })).status, 200);
+  const me = (await s.call('/api/state', { who: 'fp' })).data.user;
+  const r = await s.call('/auth/discord', { who: 'fd' });
+  const state = new URL(r.location).searchParams.get('state');
+  assert.equal((await s.call(`/auth/discord/callback?code=c&state=${state}`, { who: 'fd' })).location, '/');
+  assert.equal((await s.call('/api/state', { who: 'fd' })).data.user.id, me.id);
+  assert.equal((await s.call('/api/access')).data.users.length, 2);
+});
+
 test('без аккаунтов сайта работают свои пароли «Заметок» (запасной вход)', async t => {
   const s = await start(undefined, { siteDir: fs.mkdtempSync(path.join(os.tmpdir(), 'nosite-')) });
   t.after(s.close);
