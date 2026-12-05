@@ -121,6 +121,37 @@ test('Discord: пускает только ник из списка, потом 
   assert.equal((await s.call('/auth/discord/callback?code=c&state=zzz', { who: 'f5' })).location, '/?error=discord-state');
 });
 
+test('логин и пароль для того, кто входит через Discord: тот же аккаунт', async t => {
+  const fetchMock = async u => ({ ok: true, json: async () => (String(u).includes('token') ? { access_token: 'x' } : { id: '111', username: 'friend' }) });
+  const s = await start(fetchMock);
+  t.after(s.close);
+  const token = /setup#(\S+)/.exec(s.logs.join('\n'))[1];
+  await s.call('/api/setup', { method: 'POST', body: { token, login: 'boss', password: 'long-enough-pass' } });
+  await s.call('/api/access/discord', { method: 'POST', body: { name: 'friend' } });
+  const r = await s.call('/auth/discord', { who: 'fd' });
+  const state = new URL(r.location).searchParams.get('state');
+  assert.equal((await s.call(`/auth/discord/callback?code=c&state=${state}`, { who: 'fd' })).location, '/');
+  const friend = (await s.call('/api/state', { who: 'fd' })).data.user;
+  assert.equal(friend.hasPassword, false);
+  const path = `/api/access/users/${friend.id}/password`;
+  // Только владелец, логин не чужой, пароль не короткий
+  assert.equal((await s.call(path, { method: 'POST', who: 'fd', body: { login: 'fr', password: 'friend-password' } })).status, 403);
+  assert.equal((await s.call(path, { method: 'POST', body: { login: 'boss', password: 'friend-password' } })).status, 409);
+  assert.equal((await s.call(path, { method: 'POST', body: { login: 'fiar', password: 'short' } })).status, 400);
+  assert.equal((await s.call(path, { method: 'POST', body: { login: 'fiar', password: 'friend-password' } })).status, 200);
+  // Вход по паролю — в тот же аккаунт, Discord остаётся привязан, вход через Discord не закрыт
+  const lp = await s.call('/api/login', { method: 'POST', who: 'fp', body: { login: 'Fiar', password: 'friend-password' } });
+  assert.equal(lp.status, 200);
+  const same = (await s.call('/api/state', { who: 'fp' })).data.user;
+  assert.equal(same.id, friend.id);
+  assert.equal(same.discord, 'friend');
+  assert.equal((await s.call('/api/state', { who: 'fd' })).data.user.id, friend.id);
+  // Друг сам меняет выданный пароль, старый нужен
+  assert.equal((await s.call('/api/me/password', { method: 'POST', who: 'fp', body: { old: 'bad', password: 'my-own-password' } })).status, 403);
+  assert.equal((await s.call('/api/me/password', { method: 'POST', who: 'fp', body: { old: 'friend-password', password: 'my-own-password' } })).status, 200);
+  assert.equal((await s.call('/api/login', { method: 'POST', who: 'fq', body: { login: 'fiar', password: 'my-own-password' } })).status, 200);
+});
+
 test('Markdown: HTML из заметки не исполняется, опасные ссылки обезврежены', () => {
   const h = md('<img src=x onerror=alert(1)>\n\n[x](javascript:alert(1)) **b** [[Другая]]\n\n- [x] done');
   assert.doesNotMatch(h, /<img src=x/);

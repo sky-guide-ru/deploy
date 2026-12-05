@@ -198,7 +198,7 @@ export function createApp(opts = {}) {
     return true;
   }
 
-  const publicUser = u => ({ id: u.id, name: u.name, login: u.login, discord: u.discord_name, role: u.role });
+  const publicUser = u => ({ id: u.id, name: u.name, login: u.login, hasPassword: !!u.pass, discord: u.discord_name, role: u.role });
 
   async function handle(req, res) {
     const url = new URL(req.url, 'http://x');
@@ -464,6 +464,21 @@ export function createApp(opts = {}) {
           if (pass.length < 10) return send(res, 400, { error: 'Пароль — не короче 10 знаков' });
           if (db.prepare('SELECT 1 FROM users WHERE login = ?').get(login)) return send(res, 409, { error: 'Такой логин уже занят' });
           db.prepare('INSERT INTO users (login, pass, name, role, created) VALUES (?, ?, ?, ?, ?)').run(login, hashPass(pass), str(b.name, 40).trim() || login, 'member', Date.now());
+          return send(res, 200, { ok: true });
+        }
+        // Логин и пароль для того, кто уже входит через Discord: аккаунт тот же (заметки и права общие),
+        // просто появляется второй способ входа. Пароль владелец передаёт лично, человек может сменить его у себя
+        if ((m = /^\/api\/access\/users\/(\d+)\/password$/.exec(p)) && method === 'POST') {
+          const id = Number(m[1]);
+          const u = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+          if (!u) return send(res, 404, { error: 'Нет такого человека' });
+          if (u.role === 'owner' && id !== me.id) return send(res, 403, { error: 'Нельзя' });
+          const b = await readJson(req);
+          const login = str(b.login, 40).trim(), pass = str(b.password, 200);
+          if (!/^[\p{L}\p{N}_.-]{3,40}$/u.test(login)) return send(res, 400, { error: 'Логин: 3–40 букв, цифр или _ . -' });
+          if (pass.length < 10) return send(res, 400, { error: 'Пароль — не короче 10 знаков' });
+          if (db.prepare('SELECT 1 FROM users WHERE login = ? AND id != ?').get(login, id)) return send(res, 409, { error: 'Такой логин уже занят' });
+          db.prepare('UPDATE users SET login = ?, pass = ? WHERE id = ?').run(login, hashPass(pass), id);
           return send(res, 200, { ok: true });
         }
         if ((m = /^\/api\/access\/users\/(\d+)$/.exec(p)) && method === 'DELETE') {

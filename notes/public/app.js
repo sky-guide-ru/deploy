@@ -675,7 +675,8 @@ async function openSettings() {
   $('#me-line').textContent = `${me.name}${me.role === 'owner' ? ' · владелец' : ''} · логин: ${me.login || 'не задан'} · Discord: ${me.discord || 'не привязан'}`;
   const pf = $('#pass-form');
   pf.login.value = me.login || '';
-  pf.old.hidden = !me.login;
+  pf.old.hidden = !me.hasPassword;
+  pf.old.value = '';
   $('#link-discord').hidden = !st.discord;
   $('#link-discord').textContent = me.discord ? 'Привязать другой Discord' : 'Привязать Discord';
   $('#unlink-discord').hidden = !me.discord;
@@ -690,9 +691,23 @@ async function loadAccess() {
     li.append(el('span', '', `${u.name}${u.login ? ' · ' + u.login : ''}${u.discord ? ' · Discord: ' + u.discord : ''}`));
     if (u.role === 'owner') li.append(el('span', 'badge', 'владелец'));
     else {
+      const pb = el('button', 'btn ghost sm', u.hasPassword ? 'Сменить пароль' : 'Логин и пароль'); pb.type = 'button';
       const b = el('button', 'btn ghost sm danger', 'Убрать'); b.type = 'button';
       b.addEventListener('click', async () => { if (!confirmInline(`Закрыть доступ для «${u.name}»?`)) return; await settingsCall(() => api(`/api/access/users/${u.id}`, { method: 'DELETE' })); loadAccess(); });
-      li.append(b);
+      li.append(pb, b);
+      // Второй способ входа в тот же аккаунт: заметки и права те же, что и через Discord
+      const f = el('form', 'row-form sub-form'); f.hidden = true;
+      f.innerHTML = '<input name="login" placeholder="Логин" maxlength="40" required autocomplete="off"><input name="password" type="password" placeholder="Пароль (от 10)" minlength="10" required autocomplete="new-password"><button class="btn sm" type="submit">Сохранить</button>';
+      f.login.value = u.login || '';
+      pb.addEventListener('click', () => { f.hidden = !f.hidden; if (!f.hidden) (u.login ? f.password : f.login).focus(); });
+      f.addEventListener('submit', async e => {
+        e.preventDefault();
+        if (await settingsCall(() => api(`/api/access/users/${u.id}/password`, { method: 'POST', body: { login: f.login.value, password: f.password.value } }))) {
+          await loadAccess();
+          const m = $('#settings-msg'); m.className = 'msg ok'; m.textContent = `Готово: «${u.name}» входит и через Discord, и по логину ${f.login.value.trim()}. Пароль передайте лично.`;
+        }
+      });
+      li.append(f);
     }
     ul.append(li);
   }
