@@ -37,11 +37,11 @@ test('compose: у каждого сервиса свой лимит памяти
     assert.match(service(s), /mem_limit: \d+m/, s);
     assert.doesNotMatch(service(s), /\.\/data:/, `${s} не должен видеть data/`);
   }
-  // Заметки видят только свою папку data/notes, наружу не открыты
+  // Заметки пишут только в свою папку data/notes; данные сайта (аккаунты для входа) — только для чтения. Наружу не открыты
   const notes = service('notes');
   assert.match(notes, /mem_limit: \d+m/);
   assert.match(notes, /- \.\/data\/notes:\/data$/m);
-  assert.doesNotMatch(notes, /- \.\/data:/);
+  for (const line of notes.match(/- \.\/data:.*$/gm) || []) assert.match(line, /:ro$/, 'данные сайта заметкам — только для чтения');
   assert.doesNotMatch(notes, /ports:/);
   assert.doesNotMatch(notes, /env_file/, 'заметкам не нужен весь .env с ключами сайта');
   assert.match(service('web'), /web_dist:\/out/);

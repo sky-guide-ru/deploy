@@ -2,15 +2,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { createApp } from '../notes/server.js';
 import { md } from '../notes/public/md.js';
 
-async function start(fetchMock) {
+async function start(fetchMock, extra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'notes-'));
   const logs = [];
-  const app = createApp({ dataDir: dir, env: { DISCORD_CLIENT_ID: '123456', DISCORD_CLIENT_SECRET: 's' }, log: m => logs.push(m), fetch: fetchMock });
+  const app = createApp({ dataDir: dir, env: { DISCORD_CLIENT_ID: '123456', DISCORD_CLIENT_SECRET: 's' }, log: m => logs.push(m), fetch: fetchMock, ...extra });
   await new Promise(r => app.server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   const jar = {};
@@ -121,35 +122,72 @@ test('Discord: пускает только ник из списка, потом 
   assert.equal((await s.call('/auth/discord/callback?code=c&state=zzz', { who: 'f5' })).location, '/?error=discord-state');
 });
 
-test('логин и пароль для того, кто входит через Discord: тот же аккаунт', async t => {
+// Хеш как у сайта (api/src/users.js): scrypt$N$r$p$соль$ключ
+const siteHash = pw => {
+  const salt = crypto.randomBytes(16);
+  return `scrypt$16384$8$1$${salt.toString('base64')}$${crypto.scryptSync(pw.normalize('NFC'), salt, 32, { N: 16384, r: 8, p: 1 }).toString('base64')}`;
+};
+
+test('вход ником и паролем от сайта: только список доступа, тот же аккаунт, что через Discord', async t => {
+  const site = fs.mkdtempSync(path.join(os.tmpdir(), 'site-'));
+  const users = [
+    { name: 'Pal4ik', hash: siteHash('site-pass-1') },
+    { name: 'Stranger', hash: siteHash('site-pass-2') },
+    { name: 'Newbie', hash: siteHash('site-pass-3') },
+    { name: 'TempGuy', hash: siteHash('temp-pass'), mustChange: true },
+    { name: 'HostNick', hash: siteHash('owner-site-pass') },
+  ];
+  fs.writeFileSync(path.join(site, 'users.json'), JSON.stringify({ version: 1, users }));
+  fs.writeFileSync(path.join(site, 'discord-links.json'), JSON.stringify({ 111: { uuid: 'x', name: 'pal4ik' } }));
   const fetchMock = async u => ({ ok: true, json: async () => (String(u).includes('token') ? { access_token: 'x' } : { id: '111', username: 'friend' }) });
-  const s = await start(fetchMock);
+  const s = await start(fetchMock, { siteDir: site });
   t.after(s.close);
   const token = /setup#(\S+)/.exec(s.logs.join('\n'))[1];
   await s.call('/api/setup', { method: 'POST', body: { token, login: 'boss', password: 'long-enough-pass' } });
+  assert.equal((await s.call('/api/state')).data.site, true);
+  // Друг из списка уже входил через Discord
   await s.call('/api/access/discord', { method: 'POST', body: { name: 'friend' } });
   const r = await s.call('/auth/discord', { who: 'fd' });
   const state = new URL(r.location).searchParams.get('state');
-  assert.equal((await s.call(`/auth/discord/callback?code=c&state=${state}`, { who: 'fd' })).location, '/');
+  await s.call(`/auth/discord/callback?code=c&state=${state}`, { who: 'fd' });
   const friend = (await s.call('/api/state', { who: 'fd' })).data.user;
-  assert.equal(friend.hasPassword, false);
-  const path = `/api/access/users/${friend.id}/password`;
-  // Только владелец, логин не чужой, пароль не короткий
-  assert.equal((await s.call(path, { method: 'POST', who: 'fd', body: { login: 'fr', password: 'friend-password' } })).status, 403);
-  assert.equal((await s.call(path, { method: 'POST', body: { login: 'boss', password: 'friend-password' } })).status, 409);
-  assert.equal((await s.call(path, { method: 'POST', body: { login: 'fiar', password: 'short' } })).status, 400);
-  assert.equal((await s.call(path, { method: 'POST', body: { login: 'fiar', password: 'friend-password' } })).status, 200);
-  // Вход по паролю — в тот же аккаунт, Discord остаётся привязан, вход через Discord не закрыт
-  const lp = await s.call('/api/login', { method: 'POST', who: 'fp', body: { login: 'Fiar', password: 'friend-password' } });
-  assert.equal(lp.status, 200);
+  const login = (who, l, pw) => s.call('/api/login', { method: 'POST', who, body: { login: l, password: pw } });
+  // Неверный пароль; свой пароль «Заметок» больше не подходит
+  assert.equal((await login('x1', 'Pal4ik', 'nope')).status, 401);
+  assert.equal((await login('x2', 'boss', 'long-enough-pass')).status, 401);
+  // Пароль сайта → тот же аккаунт (нашёлся по привязке Discord на сайте), ник запомнился
+  assert.equal((await login('fp', 'PAL4IK', 'site-pass-1')).status, 200);
   const same = (await s.call('/api/state', { who: 'fp' })).data.user;
   assert.equal(same.id, friend.id);
-  assert.equal(same.discord, 'friend');
-  assert.equal((await s.call('/api/state', { who: 'fd' })).data.user.id, friend.id);
-  // Друг сам меняет выданный пароль, старый нужен
-  assert.equal((await s.call('/api/me/password', { method: 'POST', who: 'fp', body: { old: 'bad', password: 'my-own-password' } })).status, 403);
-  assert.equal((await s.call('/api/me/password', { method: 'POST', who: 'fp', body: { old: 'friend-password', password: 'my-own-password' } })).status, 200);
-  assert.equal((await s.call('/api/login', { method: 'POST', who: 'fq', body: { login: 'fiar', password: 'my-own-password' } })).status, 200);
+  assert.equal(same.site, 'Pal4ik');
+  // Аккаунт сайта не из списка — отказ; временный пароль — сначала сменить на сайте
+  assert.equal((await login('x3', 'Stranger', 'site-pass-2')).status, 403);
+  assert.equal((await login('x4', 'TempGuy', 'temp-pass')).status, 403);
+  // Пустить по нику с сайта: аккаунт появляется при первом входе
+  assert.equal((await s.call('/api/access/site', { method: 'POST', who: 'fp', body: { nick: 'Newbie' } })).status, 403);
+  assert.equal((await s.call('/api/access/site', { method: 'POST', body: { nick: 'Newbie' } })).status, 200);
+  assert.deepEqual((await s.call('/api/access')).data.siteAllowed, ['Newbie']);
+  assert.equal((await login('nb', 'newbie', 'site-pass-3')).status, 200);
+  assert.equal((await s.call('/api/state', { who: 'nb' })).data.user.role, 'member');
+  assert.deepEqual((await s.call('/api/access')).data.siteAllowed, []);
+  // Владелец вписывает себе ник с сайта и входит его паролем; чужой ник занять нельзя
+  const owner = (await s.call('/api/state')).data.user;
+  assert.equal((await s.call(`/api/access/users/${owner.id}/site`, { method: 'POST', body: { nick: 'Newbie' } })).status, 409);
+  assert.equal((await s.call(`/api/access/users/${owner.id}/site`, { method: 'POST', body: { nick: 'HostNick' } })).status, 200);
+  const ol = await login('ow', 'hostnick', 'owner-site-pass');
+  assert.equal(ol.status, 200);
+  assert.equal(ol.data.user.role, 'owner');
+  // Пароль меняется только на сайте
+  assert.equal((await s.call('/api/me/password', { method: 'POST', who: 'fp', body: { password: 'whatever-long' } })).status, 400);
+});
+
+test('без аккаунтов сайта работают свои пароли «Заметок» (запасной вход)', async t => {
+  const s = await start(undefined, { siteDir: fs.mkdtempSync(path.join(os.tmpdir(), 'nosite-')) });
+  t.after(s.close);
+  const token = /setup#(\S+)/.exec(s.logs.join('\n'))[1];
+  await s.call('/api/setup', { method: 'POST', body: { token, login: 'boss', password: 'long-enough-pass' } });
+  assert.equal((await s.call('/api/state', { who: 'z' })).data.site, false);
+  assert.equal((await s.call('/api/login', { method: 'POST', who: 'z', body: { login: 'boss', password: 'long-enough-pass' } })).status, 200);
 });
 
 test('Markdown: HTML из заметки не исполняется, опасные ссылки обезврежены', () => {

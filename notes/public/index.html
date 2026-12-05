@@ -19,8 +19,8 @@
       <div class="brand big"><img src="/favicon.svg" alt="" width="40" height="40"><span>Заметки</span></div>
       <p id="auth-sub" class="muted">Закрытое пространство. Вход только для своих.</p>
       <form id="login-form" autocomplete="on">
-        <label>Логин<input name="login" autocomplete="username" required maxlength="40"></label>
-        <label>Пароль<input name="password" type="password" autocomplete="current-password" required maxlength="200"></label>
+        <label><span id="login-label">Логин</span><input name="login" autocomplete="username" required maxlength="40"></label>
+        <label><span id="pass-label">Пароль</span><input name="password" type="password" autocomplete="current-password" required maxlength="200"></label>
         <button class="btn primary" type="submit">Войти</button>
       </form>
       <form id="setup-form" hidden autocomplete="off">
@@ -100,6 +100,7 @@
           <section>
             <h3>Мой аккаунт</h3>
             <p class="muted" id="me-line"></p>
+            <p class="muted small" id="site-line" hidden></p>
             <form id="pass-form" class="row-form">
               <input name="login" placeholder="Логин" maxlength="40" autocomplete="username">
               <input name="old" type="password" placeholder="Старый пароль" autocomplete="current-password">
@@ -123,8 +124,14 @@
             <p class="muted small">Ник Discord (как в профиле, латиницей). При первом входе аккаунт привяжется к этому человеку.</p>
             <form id="allow-form" class="row-form"><input name="name" placeholder="ник в Discord" maxlength="40" required><button class="btn sm" type="submit">Добавить</button></form>
             <ul id="allowed" class="list"></ul>
-            <h4>Пустить по логину и паролю</h4>
-            <form id="user-form" class="row-form">
+            <div id="site-allow" hidden>
+              <h4>Пустить по нику с сайта</h4>
+              <p class="muted small">Ник Minecraft, как на sky-guide.ru. Человек входит своим ником и паролем от сайта.</p>
+              <form id="site-form" class="row-form"><input name="nick" placeholder="ник Minecraft" maxlength="16" required autocomplete="off"><button class="btn sm" type="submit">Добавить</button></form>
+              <ul id="site-allowed" class="list"></ul>
+            </div>
+            <h4 class="local-only">Пустить по логину и паролю</h4>
+            <form id="user-form" class="row-form local-only">
               <input name="name" placeholder="Имя" maxlength="40">
               <input name="login" placeholder="Логин" maxlength="40" required autocomplete="off">
               <input name="password" type="password" placeholder="Пароль (от 10)" minlength="10" required autocomplete="new-password">

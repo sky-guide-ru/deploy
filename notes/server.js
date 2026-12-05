@@ -1,6 +1,6 @@
 // Заметки (notes.ДОМЕН): холст с заметками-узлами и связями между ними.
 // Отдельный маленький сервер без зависимостей: Node + встроенный SQLite, база — один файл в DATA_DIR.
-// Вход — логин и пароль или Discord. Заходят только те, кого владелец добавил на странице «Доступ»:
+// Вход — ник и пароль от сайта Sky Guide (его аккаунты читаются только для чтения) или Discord. Заходят только те, кого владелец добавил на странице «Доступ»:
 // чужой Discord-аккаунт получает отказ, регистрации нет.
 // Первая настройка: при пустой базе сервер пишет в журнал (docker compose logs notes) одноразовую ссылку
 // https://ДОМЕН/setup#КОД — по ней владелец сам задаёт логин и пароль.
@@ -36,6 +36,7 @@ export function createApp(opts = {}) {
       created INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS allow_discord (name TEXT PRIMARY KEY COLLATE NOCASE, added INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS allow_site (nick TEXT PRIMARY KEY COLLATE NOCASE, added INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS sessions (
       token TEXT PRIMARY KEY,
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -67,6 +68,10 @@ export function createApp(opts = {}) {
     );
     CREATE INDEX IF NOT EXISTS versions_note ON versions (note_id, at);
   `);
+
+  // Ник аккаунта на сайте Sky Guide (вход по его паролю). Отдельно от своего логина «Заметок»
+  if (!db.prepare('PRAGMA table_info(users)').all().some(c => c.name === 'site_nick')) db.exec('ALTER TABLE users ADD COLUMN site_nick TEXT COLLATE NOCASE');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_site_nick ON users (site_nick)');
 
   const getSetting = k => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value ?? null;
   const setSetting = (k, v) => v == null
@@ -114,7 +119,52 @@ export function createApp(opts = {}) {
     const got = crypto.scryptSync(p, Buffer.from(salt, 'base64'), want.length, { N: 16384, r: 8, p: 1 });
     return crypto.timingSafeEqual(want, got);
   };
+  const DUMMY_SITE = `scrypt$16384$8$1$${crypto.randomBytes(16).toString('base64')}$${crypto.randomBytes(32).toString('base64')}`;
   const DUMMY = hashPass(crypto.randomBytes(8).toString('hex'));
+
+  // --- аккаунты сайта: вход по нику и паролю от sky-guide.ru ---
+  // Папка данных сайта подключена только для чтения (NOTES_SITE_DIR, в docker compose — /site).
+  // Отсюда читаются users.json (ник + хеш пароля scrypt) и связки Discord → ник, сам сайт «Заметки» ничего там не меняют.
+  // Пускает по-прежнему только список «Доступ»: аккаунт сайта без места в списке получает отказ.
+  // Если файла аккаунтов нет (локальный запуск, сбой), работают свои пароли «Заметок» — запасной вход владельца.
+  const siteDir = opts.siteDir ?? env.NOTES_SITE_DIR ?? null;
+  const readSite = f => { try { return JSON.parse(fs.readFileSync(path.join(siteDir, f), 'utf8')); } catch { return null; } };
+  const siteUsers = () => { const d = siteDir ? readSite('users.json') : null; return Array.isArray(d?.users) ? d.users : null; };
+  const siteOn = () => !!siteUsers();
+  const checkSitePass = (p, stored) => {
+    const [alg, N, r, pp, salt, key] = String(stored || '').split('$');
+    if (alg !== 'scrypt' || !key) return false;
+    const want = Buffer.from(key, 'base64');
+    try {
+      const got = crypto.scryptSync(String(p).normalize('NFC'), Buffer.from(salt, 'base64'), want.length, { N: +N, r: +r, p: +pp, maxmem: 256 * 1024 * 1024 });
+      return crypto.timingSafeEqual(want, got);
+    } catch { return false; }
+  };
+  // Discord ID человека с этим ником на сайте: привязка на /discord или вход через Discord на сайте
+  function siteDiscordIds(nick) {
+    const n = nick.toLowerCase(), ids = new Set();
+    for (const [id, l] of Object.entries(readSite('discord-links.json') || {})) if (String(l?.name || '').toLowerCase() === n) ids.add(String(id));
+    for (const [id, a] of Object.entries(readSite('public-accounts.json')?.accounts || {})) if (String(a?.name || '').toLowerCase() === n) ids.add(String(id));
+    return [...ids];
+  }
+  const NICK = /^[A-Za-z0-9_]{1,16}$/;
+  // Аккаунт «Заметок» для ника с сайта: по нику; иначе по привязке Discord (ник запоминается);
+  // иначе ник из списка «Пустить по нику с сайта» — тогда аккаунт создаётся
+  function notesUserForNick(nick) {
+    let u = db.prepare('SELECT * FROM users WHERE site_nick = ?').get(nick);
+    if (u) return u;
+    for (const id of siteDiscordIds(nick)) {
+      u = db.prepare('SELECT * FROM users WHERE discord_id = ?').get(id);
+      if (u && !u.site_nick) { db.prepare('UPDATE users SET site_nick = ? WHERE id = ?').run(nick, u.id); return { ...u, site_nick: nick }; }
+    }
+    if (db.prepare('SELECT 1 FROM allow_site WHERE nick = ?').get(nick)) {
+      const r = db.prepare('INSERT INTO users (site_nick, name, role, created) VALUES (?, ?, ?, ?)').run(nick, nick, 'member', Date.now());
+      db.prepare('DELETE FROM allow_site WHERE nick = ?').run(nick);
+      log('новый участник вошёл с аккаунтом сайта');
+      return db.prepare('SELECT * FROM users WHERE id = ?').get(Number(r.lastInsertRowid));
+    }
+    return null;
+  }
 
   // --- сессии: в cookie случайный токен, в базе только его хэш ---
   const sha = s => crypto.createHash('sha256').update(s).digest('hex');
@@ -198,7 +248,7 @@ export function createApp(opts = {}) {
     return true;
   }
 
-  const publicUser = u => ({ id: u.id, name: u.name, login: u.login, hasPassword: !!u.pass, discord: u.discord_name, role: u.role });
+  const publicUser = u => ({ id: u.id, name: u.name, login: u.login, site: u.site_nick || null, hasPassword: !!u.pass, discord: u.discord_name, role: u.role });
 
   async function handle(req, res) {
     const url = new URL(req.url, 'http://x');
@@ -218,7 +268,7 @@ export function createApp(opts = {}) {
     // --- вход и настройка ---
     if (p === '/api/state' && method === 'GET') {
       const u = currentUser(req);
-      return send(res, 200, { user: u ? publicUser(u) : null, needsSetup: userCount() === 0, reset: userCount() > 0 && !!resetToken(), discord: !!discordConf().id && !!discordConf().secret });
+      return send(res, 200, { user: u ? publicUser(u) : null, needsSetup: userCount() === 0, site: siteOn(), reset: userCount() > 0 && !!resetToken(), discord: !!discordConf().id && !!discordConf().secret });
     }
     if (p === '/api/setup' && method === 'POST') {
       const b = await readJson(req);
@@ -251,9 +301,20 @@ export function createApp(opts = {}) {
       const login = str(b.login, 40).trim(), pass = str(b.password, 200);
       const key = clientKey(req), lkey = 'login:' + login.toLowerCase();
       if (blocked(key) || blocked(lkey)) return send(res, 429, { error: 'Слишком много попыток, подождите 15 минут' });
-      const u = login ? db.prepare('SELECT * FROM users WHERE login = ?').get(login) : null;
-      const ok = checkPass(pass, u?.pass || DUMMY) && !!u?.pass;
-      if (!ok) { fail(key); fail(lkey); return send(res, 401, { error: 'Неверный логин или пароль' }); }
+      let u;
+      const site = siteUsers();
+      if (site) {
+        const nick = login.replace(/^@+/, '');
+        const su = NICK.test(nick) ? site.find(x => String(x.name).toLowerCase() === nick.toLowerCase()) : null;
+        if (!checkSitePass(pass, su?.hash || DUMMY_SITE) || !su?.hash) { fail(key); fail(lkey); return send(res, 401, { error: 'Неверный ник или пароль от sky-guide.ru' }); }
+        if (su.mustChange) return send(res, 403, { error: 'Пароль временный: сначала войдите на sky-guide.ru и задайте свой' });
+        u = notesUserForNick(su.name);
+        if (!u) { fail(key); return send(res, 403, { error: 'Этого аккаунта нет в списке доступа «Заметок»' }); }
+      } else {
+        u = login ? db.prepare('SELECT * FROM users WHERE login = ?').get(login) : null;
+        const ok = checkPass(pass, u?.pass || DUMMY) && !!u?.pass;
+        if (!ok) { fail(key); fail(lkey); return send(res, 401, { error: 'Неверный логин или пароль' }); }
+      }
       return send(res, 200, { ok: true, user: publicUser(u) }, { 'Set-Cookie': sessionCookie(req, newSession(u.id)) });
     }
     if (p === '/api/logout' && method === 'POST') {
@@ -423,6 +484,7 @@ export function createApp(opts = {}) {
 
       // --- свой аккаунт ---
       if (p === '/api/me/password' && method === 'POST') {
+        if (siteOn()) return send(res, 400, { error: 'Пароль меняется на sky-guide.ru' });
         const b = await readJson(req);
         if (me.pass && !checkPass(str(b.old, 200), me.pass)) return send(res, 403, { error: 'Старый пароль не подходит' });
         const login = str(b.login ?? me.login ?? '', 40).trim();
@@ -435,7 +497,7 @@ export function createApp(opts = {}) {
         return send(res, 200, { ok: true });
       }
       if (p === '/api/me/discord' && method === 'DELETE') {
-        if (!me.pass) return send(res, 400, { error: 'Сначала задайте пароль, иначе войти будет нечем' });
+        if (!(siteOn() ? me.site_nick : me.pass)) return send(res, 400, { error: 'Сначала привяжите ник с сайта, иначе войти будет нечем' });
         db.prepare('UPDATE users SET discord_id = NULL, discord_name = NULL WHERE id = ?').run(me.id);
         return send(res, 200, { ok: true });
       }
@@ -447,6 +509,8 @@ export function createApp(opts = {}) {
           return send(res, 200, {
             users: db.prepare('SELECT * FROM users ORDER BY id').all().map(publicUser),
             discordAllowed: db.prepare('SELECT name FROM allow_discord ORDER BY added').all().map(r => r.name),
+            siteAllowed: db.prepare('SELECT nick FROM allow_site ORDER BY added').all().map(r => r.nick),
+            site: siteOn(),
           });
         }
         if (p === '/api/access/discord' && (method === 'POST' || method === 'DELETE')) {
@@ -457,6 +521,7 @@ export function createApp(opts = {}) {
           else db.prepare('DELETE FROM allow_discord WHERE name = ?').run(name);
           return send(res, 200, { ok: true });
         }
+        // Свой логин и пароль «Заметок» — запасной вход, когда аккаунты сайта недоступны
         if (p === '/api/access/users' && method === 'POST') {
           const b = await readJson(req);
           const login = str(b.login, 40).trim(), pass = str(b.password, 200);
@@ -466,19 +531,27 @@ export function createApp(opts = {}) {
           db.prepare('INSERT INTO users (login, pass, name, role, created) VALUES (?, ?, ?, ?, ?)').run(login, hashPass(pass), str(b.name, 40).trim() || login, 'member', Date.now());
           return send(res, 200, { ok: true });
         }
-        // Логин и пароль для того, кто уже входит через Discord: аккаунт тот же (заметки и права общие),
-        // просто появляется второй способ входа. Пароль владелец передаёт лично, человек может сменить его у себя
-        if ((m = /^\/api\/access\/users\/(\d+)\/password$/.exec(p)) && method === 'POST') {
-          const id = Number(m[1]);
-          const u = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
-          if (!u) return send(res, 404, { error: 'Нет такого человека' });
-          if (u.role === 'owner' && id !== me.id) return send(res, 403, { error: 'Нельзя' });
+        // Пустить по нику с сайта: человек входит своим ником и паролем от sky-guide.ru, аккаунт создаётся при первом входе
+        if (p === '/api/access/site' && (method === 'POST' || method === 'DELETE')) {
           const b = await readJson(req);
-          const login = str(b.login, 40).trim(), pass = str(b.password, 200);
-          if (!/^[\p{L}\p{N}_.-]{3,40}$/u.test(login)) return send(res, 400, { error: 'Логин: 3–40 букв, цифр или _ . -' });
-          if (pass.length < 10) return send(res, 400, { error: 'Пароль — не короче 10 знаков' });
-          if (db.prepare('SELECT 1 FROM users WHERE login = ? AND id != ?').get(login, id)) return send(res, 409, { error: 'Такой логин уже занят' });
-          db.prepare('UPDATE users SET login = ?, pass = ? WHERE id = ?').run(login, hashPass(pass), id);
+          const nick = str(b.nick, 40).trim().replace(/^@+/, '');
+          if (!NICK.test(nick)) return send(res, 400, { error: 'Ник Minecraft: до 16 латинских букв, цифр и _' });
+          if (method === 'POST') {
+            if (db.prepare('SELECT 1 FROM users WHERE site_nick = ?').get(nick)) return send(res, 409, { error: 'Этот ник уже в списке' });
+            db.prepare('INSERT OR IGNORE INTO allow_site (nick, added) VALUES (?, ?)').run(nick, Date.now());
+          } else db.prepare('DELETE FROM allow_site WHERE nick = ?').run(nick);
+          return send(res, 200, { ok: true });
+        }
+        // Ник с сайта для того, кто уже в списке (например, входил только через Discord): тот же аккаунт, второй способ входа
+        if ((m = /^\/api\/access\/users\/(\d+)\/site$/.exec(p)) && method === 'POST') {
+          const id = Number(m[1]);
+          if (!db.prepare('SELECT 1 FROM users WHERE id = ?').get(id)) return send(res, 404, { error: 'Нет такого человека' });
+          const b = await readJson(req);
+          const nick = str(b.nick, 40).trim().replace(/^@+/, '');
+          if (!NICK.test(nick)) return send(res, 400, { error: 'Ник Minecraft: до 16 латинских букв, цифр и _' });
+          if (db.prepare('SELECT 1 FROM users WHERE site_nick = ? AND id != ?').get(nick, id)) return send(res, 409, { error: 'Этот ник уже у другого человека' });
+          db.prepare('UPDATE users SET site_nick = ? WHERE id = ?').run(nick, id);
+          db.prepare('DELETE FROM allow_site WHERE nick = ?').run(nick);
           return send(res, 200, { ok: true });
         }
         if ((m = /^\/api\/access\/users\/(\d+)$/.exec(p)) && method === 'DELETE') {

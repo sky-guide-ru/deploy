@@ -47,6 +47,11 @@ async function boot() {
 
   $('#auth').hidden = false;
   $('#discord-box').hidden = !st.discord || st.needsSetup;
+  if (st.site && !st.needsSetup) {
+    $('#login-label').textContent = 'Ник Minecraft';
+    $('#pass-label').textContent = 'Пароль от sky-guide.ru';
+    $('#auth-sub').textContent = 'Вход — как на sky-guide.ru. Только для своих.';
+  }
   const msg = $('#auth-msg');
   if (err) msg.textContent = ERRORS[err] || 'Не удалось войти.';
 
@@ -672,10 +677,15 @@ async function openSettings() {
   const st = await api('/api/state');
   S.me = st.user;
   const me = S.me;
-  $('#me-line').textContent = `${me.name}${me.role === 'owner' ? ' · владелец' : ''} · логин: ${me.login || 'не задан'} · Discord: ${me.discord || 'не привязан'}`;
+  $('#me-line').textContent = `${me.name}${me.role === 'owner' ? ' · владелец' : ''}${st.site ? '' : ` · логин: ${me.login || 'не задан'}`} · Discord: ${me.discord || 'не привязан'}`;
   const pf = $('#pass-form');
   pf.login.value = me.login || '';
   pf.old.hidden = !me.hasPassword;
+  pf.hidden = !!st.site;
+  $('#site-line').hidden = !st.site;
+  $('#site-line').textContent = me.site
+    ? `Вход: ник ${me.site} и пароль от sky-guide.ru. Пароль меняется на сайте.`
+    : 'Ник с сайта не привязан: войти можно через Discord. Владелец может вписать ник в «Доступ».';
   pf.old.value = '';
   $('#link-discord').hidden = !st.discord;
   $('#link-discord').textContent = me.discord ? 'Привязать другой Discord' : 'Привязать Discord';
@@ -688,26 +698,31 @@ async function loadAccess() {
   const ul = $('#users'); ul.textContent = '';
   for (const u of a.users) {
     const li = el('li');
-    li.append(el('span', '', `${u.name}${u.login ? ' · ' + u.login : ''}${u.discord ? ' · Discord: ' + u.discord : ''}`));
+    li.append(el('span', '', `${u.name}${!a.site && u.login ? ' · ' + u.login : ''}${u.discord ? ' · Discord: ' + u.discord : ''}`));
+    if (u.site) li.firstChild.textContent += ` · ник на сайте: ${u.site}`;
     if (u.role === 'owner') li.append(el('span', 'badge', 'владелец'));
-    else {
-      const pb = el('button', 'btn ghost sm', u.hasPassword ? 'Сменить пароль' : 'Логин и пароль'); pb.type = 'button';
-      const b = el('button', 'btn ghost sm danger', 'Убрать'); b.type = 'button';
-      b.addEventListener('click', async () => { if (!confirmInline(`Закрыть доступ для «${u.name}»?`)) return; await settingsCall(() => api(`/api/access/users/${u.id}`, { method: 'DELETE' })); loadAccess(); });
-      li.append(pb, b);
-      // Второй способ входа в тот же аккаунт: заметки и права те же, что и через Discord
+    if (a.site) {
+      // Ник с сайта: тот же аккаунт, вход ником и паролем от sky-guide.ru
+      const pb = el('button', 'btn ghost sm', u.site ? 'Сменить ник' : 'Ник с сайта'); pb.type = 'button';
+      li.append(pb);
       const f = el('form', 'row-form sub-form'); f.hidden = true;
-      f.innerHTML = '<input name="login" placeholder="Логин" maxlength="40" required autocomplete="off"><input name="password" type="password" placeholder="Пароль (от 10)" minlength="10" required autocomplete="new-password"><button class="btn sm" type="submit">Сохранить</button>';
-      f.login.value = u.login || '';
-      pb.addEventListener('click', () => { f.hidden = !f.hidden; if (!f.hidden) (u.login ? f.password : f.login).focus(); });
+      f.innerHTML = '<input name="nick" placeholder="ник Minecraft" maxlength="16" required autocomplete="off"><button class="btn sm" type="submit">Сохранить</button>';
+      f.nick.value = u.site || '';
+      pb.addEventListener('click', () => { f.hidden = !f.hidden; if (!f.hidden) f.nick.focus(); });
       f.addEventListener('submit', async e => {
         e.preventDefault();
-        if (await settingsCall(() => api(`/api/access/users/${u.id}/password`, { method: 'POST', body: { login: f.login.value, password: f.password.value } }))) {
+        if (await settingsCall(() => api(`/api/access/users/${u.id}/site`, { method: 'POST', body: { nick: f.nick.value } }))) {
+          const nick = f.nick.value.trim();
           await loadAccess();
-          const m = $('#settings-msg'); m.className = 'msg ok'; m.textContent = `Готово: «${u.name}» входит и через Discord, и по логину ${f.login.value.trim()}. Пароль передайте лично.`;
+          const m = $('#settings-msg'); m.className = 'msg ok'; m.textContent = `Готово: «${u.name}» входит ником ${nick} и паролем от sky-guide.ru.`;
         }
       });
       li.append(f);
+    }
+    if (u.role !== 'owner') {
+      const b = el('button', 'btn ghost sm danger', 'Убрать'); b.type = 'button';
+      b.addEventListener('click', async () => { if (!confirmInline(`Закрыть доступ для «${u.name}»?`)) return; await settingsCall(() => api(`/api/access/users/${u.id}`, { method: 'DELETE' })); loadAccess(); });
+      li.insertBefore(b, li.querySelector('.sub-form'));
     }
     ul.append(li);
   }
@@ -719,6 +734,17 @@ async function loadAccess() {
     b.addEventListener('click', async () => { await settingsCall(() => api('/api/access/discord', { method: 'DELETE', body: { name: n } })); loadAccess(); });
     li.append(b);
     al.append(li);
+  }
+  $('#site-allow').hidden = !a.site;
+  document.querySelectorAll('.local-only').forEach(x => { x.hidden = !!a.site; });
+  const sl = $('#site-allowed'); sl.textContent = '';
+  for (const n of a.siteAllowed || []) {
+    const li = el('li');
+    li.append(el('span', '', `Ник с сайта: ${n} — ещё не входил`));
+    const b = el('button', 'btn ghost sm danger', 'Убрать'); b.type = 'button';
+    b.addEventListener('click', async () => { await settingsCall(() => api('/api/access/site', { method: 'DELETE', body: { nick: n } })); loadAccess(); });
+    li.append(b);
+    sl.append(li);
   }
   const d = await api('/api/discord-app');
   $('#redirect-uri').textContent = d.redirect;
@@ -746,6 +772,10 @@ function bindSettings() {
   $('#allow-form').addEventListener('submit', async e => {
     e.preventDefault(); const f = e.target;
     if (await settingsCall(() => api('/api/access/discord', { method: 'POST', body: { name: f.name.value } }), 'Добавлено. Пусть войдёт через «Войти через Discord».')) { f.reset(); loadAccess(); }
+  });
+  $('#site-form').addEventListener('submit', async e => {
+    e.preventDefault(); const f = e.target;
+    if (await settingsCall(() => api('/api/access/site', { method: 'POST', body: { nick: f.nick.value } }), 'Добавлено. Пусть войдёт ником и паролем от sky-guide.ru.')) { f.reset(); loadAccess(); }
   });
   $('#user-form').addEventListener('submit', async e => {
     e.preventDefault(); const f = e.target;
