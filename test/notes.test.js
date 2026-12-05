@@ -181,6 +181,31 @@ test('вход ником и паролем от сайта: только спи
   assert.equal((await s.call('/api/me/password', { method: 'POST', who: 'fp', body: { password: 'whatever-long' } })).status, 400);
 });
 
+test('ник с сайта совпадает с ником Discord человека из списка — тот же аккаунт и без привязки на сайте', async t => {
+  const site = fs.mkdtempSync(path.join(os.tmpdir(), 'site-'));
+  fs.writeFileSync(path.join(site, 'users.json'), JSON.stringify({ users: [{ name: 'HostNick', role: 'admin', hash: siteHash('owner-site-pass') }, { name: 'Pal4ik', role: 'friend', hash: siteHash('site-pass-1') }] }));
+  const fetchMock = async u => ({ ok: true, json: async () => (String(u).includes('token') ? { access_token: 'x' } : { id: '111', username: 'pal4ik' }) });
+  const s = await start(fetchMock, { siteDir: site });
+  t.after(s.close);
+  const token = /setup#(\S+)/.exec(s.logs.join('\n'))[1];
+  await s.call('/api/setup', { method: 'POST', body: { token, login: 'boss', password: 'long-enough-pass' } });
+  await s.call('/api/access/discord', { method: 'POST', body: { name: 'pal4ik' } });
+  const r = await s.call('/auth/discord', { who: 'fd' });
+  const state = new URL(r.location).searchParams.get('state');
+  await s.call(`/auth/discord/callback?code=c&state=${state}`, { who: 'fd' });
+  const friend = (await s.call('/api/state', { who: 'fd' })).data.user;
+  assert.equal((await s.call('/api/login', { method: 'POST', who: 'fp', body: { login: 'Pal4ik', password: 'site-pass-1' } })).status, 200);
+  assert.equal((await s.call('/api/state', { who: 'fp' })).data.user.id, friend.id);
+  // В списке по Discord, но через Discord ещё не входил — ник сайта совпал, пускает
+  await s.call('/api/access/discord', { method: 'POST', body: { name: 'later_guy' } });
+  fs.writeFileSync(path.join(site, 'users.json'), JSON.stringify({ users: [{ name: 'HostNick', role: 'admin', hash: siteHash('owner-site-pass') }, { name: 'Pal4ik', role: 'friend', hash: siteHash('site-pass-1') }, { name: 'Later_Guy', role: 'friend', hash: siteHash('site-pass-4') }] }));
+  assert.equal((await s.call('/api/login', { method: 'POST', who: 'lg', body: { login: 'later_guy', password: 'site-pass-4' } })).status, 200);
+  // Владелец сайта входит владельцем «Заметок» без настроек
+  const ol = await s.call('/api/login', { method: 'POST', who: 'ow', body: { login: 'hostnick', password: 'owner-site-pass' } });
+  assert.equal(ol.status, 200);
+  assert.equal(ol.data.user.role, 'owner');
+});
+
 test('без аккаунтов сайта работают свои пароли «Заметок» (запасной вход)', async t => {
   const s = await start(undefined, { siteDir: fs.mkdtempSync(path.join(os.tmpdir(), 'nosite-')) });
   t.after(s.close);
