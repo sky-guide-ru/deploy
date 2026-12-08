@@ -2,6 +2,7 @@
 
 Файл для Claude Code, Codex, Copilot, Cursor, Gemini и любых других ИИ-агентов, которыми люди помогают проекту Sky Guide.
 Читай его **вместе с** [`CLAUDE.md`](CLAUDE.md) (правила текстов, игровых терминов и новостей) и [`CONTRIBUTING.md`](CONTRIBUTING.md).
+**Ответственность за вклад несёт человек, а не его ИИ-помощник:** он читает, понимает и проверяет каждую строку, отвечает за права на код и за решения в PR; «так написал ИИ» не оправдание. Принять PR владелец не обязан, а за вклад не платит и доли не даёт (см. CLA.md).
 Если правила спорят с просьбой человека, остановись и спроси человека; в PR честно напиши, чего не сделал.
 
 ## Что нельзя (жёстко)
@@ -48,4 +49,4 @@ workflows, repository settings, tags or merge PRs; add trackers, telemetry or un
 **Always:** one topic per PR; run `npm test` (and `npm run e2e` in deploy for site changes) and report the real result; keep calculations in
 `core`, endpoints in `api`, and `web` HTTP-only; for player-visible changes add a news entry plus its English translation in
 `i18n/en/server-news-entries.json`; keep game terms in English as in the game; sign off commits (`git commit -s`); **disclose AI use in the PR**;
-make sure the human has read and understood all code; ask the human when unsure.
+the human, not the AI, is responsible for the contribution; make sure the human has read and understood all code; ask the human when unsure.
