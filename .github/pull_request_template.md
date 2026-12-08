@@ -16,6 +16,6 @@
 ## Права и ИИ / Rights and AI
 
 - [ ] Коммиты подписаны (`git commit -s`, DCO) / commits are signed off
-- [ ] В первом PR оставлен комментарий: «I have read CLA.md and agree to it» / I have accepted [CLA.md](../CLA.md)
+- [ ] В первом PR оставлен комментарий: «I have read CLA.md and agree to it» / I have accepted [CLA.md](https://github.com/sky-guide-ru/deploy/blob/main/CLA.md)
 - [ ] Код мой или я вправе его передавать; чужой код указан вместе с лицензией
 - [ ] ИИ: **не использовался** / **использовался** (инструмент и что именно сделал: ______). Я прочитал(а) и проверил(а) весь код сам(а)
