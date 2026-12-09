@@ -16,8 +16,10 @@
 
 ## Кратко по-русски
 
+**Владелец** — GitHub-аккаунт [LoliCatis](https://github.com/LoliCatis), владелец организации `sky-guide-ru`. Если появится ИП или юридическое лицо, права и обязанности Владельца по этому соглашению переходят к нему, а оно остаётся действующим.
+
 - Авторские права на твой вклад **остаются у тебя**.
-- Ты даёшь владельцу проекта (владельцу организации `sky-guide-ru` на GitHub, далее — «Владелец») и всем, кто получает код,
+- Ты даёшь владельцу проекта (владельцу организации `sky-guide-ru` на GitHub, аккаунту [LoliCatis](https://github.com/LoliCatis), далее — «Владелец») и всем, кто получает код,
   бессрочную, безотзывную, безвозмездную, всемирную лицензию на использование вклада, включая **право выдавать
   сублицензии и менять лицензию проекта** (например, на другую открытую, двойную или коммерческую).
 - Ты даёшь такую же лицензию на патенты, которые нужны, чтобы вклад работал.
@@ -29,7 +31,7 @@
 ## Contributor License Agreement (English, authoritative)
 
 You accept and agree to the following terms for Your present and future Contributions submitted to the project
-(the repositories of the `sky-guide-ru` GitHub organization, the "Project") and its owner (the "Owner"). Except for the
+(the repositories of the `sky-guide-ru` GitHub organization, the "Project") and its owner, the GitHub account [LoliCatis](https://github.com/LoliCatis), owner of the `sky-guide-ru` organization (the "Owner"). If a sole proprietorship or legal entity is later established for the Project, the Owner's rights and obligations under this Agreement pass to it, and this Agreement remains in force. Except for the
 license granted herein to the Owner and recipients of the software distributed by the Owner, You reserve all right, title
 and interest in and to Your Contributions.
 
