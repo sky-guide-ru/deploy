@@ -12,6 +12,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { hashes } = JSON.parse(fs.readFileSync(path.join(root, 'test/private-hashes.json'), 'utf8'));
 const BAD = new Set(hashes);
 const sha = w => createHash('sha256').update(w).digest('hex');
+// Узкое исключение (решение владельца, 09.12): его GitHub-логин назван в CLA.md как сторона соглашения.
+// Везде, кроме CLA.md, логин по-прежнему под запретом; другие слова из списка не разрешены нигде.
+const CLA_ONLY = new Set(['b65b02a9b264fb63059148963fbadaa8558b72c85d251c55127bba429ff329dd']) // хеш логина владельца (как в private-hashes.json);
 
 function files() {
   try {
@@ -46,7 +49,7 @@ test('в репо нет личных строк (ники, почта)', () => 
     for (const w of words) {
       let h = seen.get(w);
       if (h === undefined) { h = sha(w); seen.set(w, h); }
-      if (BAD.has(h)) hits.push(f);
+      if (BAD.has(h) && !(f === 'CLA.md' && CLA_ONLY.has(h))) hits.push(f);
     }
   }
   assert.deepEqual([...new Set(hits)], [], 'в этих файлах есть слово из списка личных — замени на нейтральный пример');
