@@ -93,7 +93,7 @@ function watch(page) {
 const barriers = new Set();
 
 // Телефон пальцем (сенсорный экран 320px, как iPhone SE): то, что ловили «вживую» на маленьком экране
-// Скрытые шаги плана: владелец скрывает шаг (на главной и в плане), «Отменить»/«вернуть» возвращают, после перезагрузки
+// Скрытые шаги плана (вкладка «Шаги»; первой в «Что делать» открывается «Путь»): владелец скрывает шаг (на главной и в плане), «Отменить»/«вернуть» возвращают, после перезагрузки
 // скрытое на месте (хранится на сервере); гость по нику тоже может скрыть — у себя в браузере
 async function hiddenStepsChecks() {
   console.log('\n— скрытые шаги плана');
@@ -107,7 +107,7 @@ async function hiddenStepsChecks() {
   gone ? ok('«✕» на главной убирает шаг и показывает «Отменить»') : fail('скрытые', 'шаг не скрылся на главной');
   await page.click('.step-undo button:has-text("Отменить")'); await page.waitForTimeout(400);
   (await title()) === t1 ? ok('«Отменить» возвращает шаг') : fail('скрытые', '«Отменить» не вернуло шаг');
-  await page.goto(`${BASE}/#/roadmap`); await page.waitForSelector('.road-step', { timeout: 15000 });
+  await page.goto(`${BASE}/#/roadmap/steps`); await page.waitForSelector('.road-step', { timeout: 15000 });
   const r1 = await page.locator('.road-step h4').first().innerText();
   await page.locator('.road-step button:has-text("скрыть")').first().click(); await page.waitForTimeout(800);
   await page.reload(); await page.waitForSelector('.hidden-steps summary', { timeout: 10000 }).catch(() => {});
@@ -122,7 +122,7 @@ async function hiddenStepsChecks() {
   const ctx = await newContext({ extraHTTPHeaders: { 'X-Forwarded-For': '203.0.113.9' } });
   const gp = await ctx.newPage();
   const name = (await (await fetch(`${BASE}/api/state`)).json()).player?.name || 'Steve';
-  await gp.goto(`${BASE}/?player=${encodeURIComponent(name)}#/roadmap`); await gp.waitForSelector('.road-step', { timeout: 15000 });
+  await gp.goto(`${BASE}/?player=${encodeURIComponent(name)}#/roadmap/steps`); await gp.waitForSelector('.road-step', { timeout: 15000 });
   const note = await gp.locator('.plan-note').innerText().catch(() => '');
   /только в этом браузере/.test(note) ? ok('гостю: «скрыть» видно только в этом браузере') : fail('скрытые/гость', `нет подписи: «${note.slice(0, 80)}»`);
   await gp.locator('.road-step button:has-text("скрыть")').first().click(); await gp.waitForTimeout(400);
