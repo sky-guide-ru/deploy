@@ -53,7 +53,7 @@ async function waitReady() {
 
 const PAGES = [
   ['overview', 'Что делать прямо сейчас'], ['roadmap', 'план'], ['skills', 'Skills'], ['gear', 'Надето'],
-  ['accessories', 'Что сделать дальше'], ['pets', 'Питомцы'], ['museum', 'Музей'], ['stash', 'Мешки'], ['stash/essence', 'Перки'], ['collections', 'Коллекции'], ['minions', 'Миньоны'], ['events', 'Мэр'], ['money', 'заработ'], ['money/bank', 'Как на самом деле работают проценты'], ['money/bits', 'монет даёт 1 Bit'], ['market', 'Bazaar'], ['wiki', 'Вики'], ['top', 'Рейтинг игроков'], ['news', 'Новости сайта'],
+  ['accessories', 'Что сделать дальше'], ['pets', 'Питомцы'], ['museum', 'Музей'], ['stash', 'Мешки'], ['stash/essence', 'Перки'], ['collections', 'Коллекции'], ['minions', 'Миньоны'], ['events', 'Мэр'], ['money', 'заработ'], ['money/bank', 'Как на самом деле работают проценты'], ['money/bits', 'монет даёт 1 Bit'], ['market', 'Bazaar'], ['wiki', 'Вики'], ['top', 'Рейтинг игроков'], ['news', 'Новости и патчи'],
 ];
 const BAD_TEXT = /\bundefined\b|\bNaN\b|\[object Object\]|Infinity/;
 const failures = [];
@@ -553,7 +553,7 @@ try {
     const page = await newPage({ viewport });
     const errs = watch(page);
     for (const [id, expect] of PAGES) {
-      // Точка «новое» у «Новостей»: в чистом браузере горит (на ПК — в меню, на телефоне — на «Ещё»), после захода в раздел гаснет
+      // Точка «новое» у «Новостей»: в чистом браузере горит (на ПК — в меню, на телефоне — на «Ещё»), после захода на вкладку сайта гаснет
       if (id === 'news') {
         const sel = viewport.width > 800 ? '.sidebar nav .nav-badge' : '.bn-more .nav-badge';
         const lit = await page.waitForSelector(sel, { timeout: 5000 }).then(() => true, () => false);
@@ -582,6 +582,12 @@ try {
         }
       }
       if (id === 'news') {
+        const tabs = page.locator('.news-head .tabs button');
+        await tabs.first().waitFor();
+        (await tabs.first().evaluate(b => b.classList.contains('active')) && await tabs.last().locator('.nav-badge').count())
+          ? ok('открыты патчи, обновления сайта остаются непрочитанными') : fail(where, 'неверная вкладка или сброшен счётчик сайта');
+        await tabs.last().click();
+        await page.waitForSelector('.news-day, .news-item:not(.hn)');
         await page.waitForTimeout(300);
         (await page.evaluate(() => !document.querySelector('.nav-badge') && !document.querySelector('.news-pop[aria-label="Что нового на сайте"]') && !document.title.startsWith('('))) ? ok('после захода в «Новости» значок, окошко и число в заголовке пропали') : fail(where, 'оповещение о новостях не гаснет после захода');
         // Ссылка в новости открывает раздел, прокручивает к блоку и подсвечивает его
@@ -590,7 +596,7 @@ try {
           await link.click();
           const hl = await page.waitForSelector('[data-news="essence"].news-hl', { timeout: 8000 }).then(() => true, () => false);
           hl ? ok('ссылка из новости открыла «Запасы» и подсветила плитку Essence') : fail(where, 'ссылка из новости не подсветила блок');
-          await page.goto(`${BASE}/#/news`); await page.waitForSelector('.news-item', { timeout: 15_000 });
+          await page.goto(`${BASE}/#/news/site`); await page.waitForSelector('.news-item', { timeout: 15_000 });
         } else fail(where, 'в новостях нет ссылки на Essence');
       }
       const bad = text.match(BAD_TEXT);
