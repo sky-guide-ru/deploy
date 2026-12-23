@@ -334,6 +334,11 @@ async function phoneChecks() {
   const phoneChart = await page.evaluate(() => ({ canvas: !!document.querySelector('.tc-canvas canvas'), name: document.querySelector('.mk-head-name h2')?.innerText, top: document.querySelector('.mk-main').getBoundingClientRect().top, sw: document.documentElement.scrollWidth - 320, h: document.querySelector('.tc-stage')?.getBoundingClientRect().height || 0 }));
   phoneChart.canvas && phoneChart.name === secondName && phoneChart.top < 200 && phoneChart.h >= 300 ? ok('нажатие на товар показывает его график наверху') : fail(`${where}/рынок`, `график: ${JSON.stringify(phoneChart)} (ждали ${secondName})`);
   phoneChart.sw > 2 ? fail(`${where}/рынок`, `горизонтальный скролл на ${phoneChart.sw}px у графика`) : ok('у графика нет горизонтального скролла');
+  // Индикаторы и рисование спрятаны, пока в «Ещё» не включён режим «Для опытных»
+  (await page.locator('button[title="Индикаторы"]').count()) ? fail(`${where}/рынок`, 'индикаторы видны в простом виде') : ok('в простом виде индикаторов на панели нет');
+  await page.locator('.tc-more > button').tap(); await page.waitForTimeout(300);
+  await page.locator('.tc-pop .tc-check', { hasText: 'Индикаторы и рисование' }).tap();
+  await page.keyboard.press('Escape'); await page.waitForTimeout(300);
   await page.locator('button[title="Индикаторы"]').tap(); await page.waitForTimeout(300);
   const pop = await page.evaluate(() => { const r = document.querySelector('.tc-pop')?.getBoundingClientRect(); return r && { l: r.left, r: r.right }; });
   pop && pop.l >= 0 && pop.r <= 320 ? ok('меню индикаторов помещается в экран') : fail(`${where}/рынок`, `меню индикаторов: ${JSON.stringify(pop)}`);
@@ -350,6 +355,14 @@ async function phoneChecks() {
   await page.locator('.tc-pop .tc-item', { hasText: 'Во весь экран' }).tap(); await page.waitForTimeout(600);
   (await page.evaluate(() => !!document.fullscreenElement || !!document.querySelector('.tc.tc-full'))) ? ok('полный экран включается') : fail(`${where}/рынок`, 'полный экран не включился');
   await page.evaluate(() => (document.fullscreenElement ? document.exitFullscreen() : document.querySelector('button[title^="Выйти из полного"]')?.click()));
+  await page.waitForTimeout(300);
+  // iPhone не умеет полный экран для блока: график растягивается на всё окно, нижняя панель сайта его не закрывает
+  await page.evaluate(() => { document.querySelector('.tc').requestFullscreen = undefined; });
+  await page.locator('.tc-more > button').tap(); await page.waitForTimeout(300);
+  await page.locator('.tc-pop .tc-item', { hasText: 'Во весь экран' }).tap(); await page.waitForTimeout(400);
+  const cover = await page.evaluate(() => [8, innerHeight / 2, innerHeight - 6].map(y => !!document.elementFromPoint(innerWidth / 2, y)?.closest('.tc-full')));
+  cover.every(Boolean) ? ok('запасной полный экран закрывает всё окно') : fail(`${where}/рынок`, `запасной полный экран: ${cover}`);
+  await page.locator('button[title^="Выйти из полного"]').tap().catch(() => fail(`${where}/рынок`, 'из запасного полного экрана не выйти'));
   await page.waitForTimeout(300);
   await page.locator('.mk-back').tap(); await page.waitForTimeout(900);
   (await page.evaluate(() => document.querySelector('.mk-side').getBoundingClientRect().top < 300)) ? ok('«Выбрать другой товар» прокручивает к списку') : fail(`${where}/рынок`, 'кнопка не прокрутила к списку');
@@ -702,11 +715,14 @@ try {
     const tfReq = page.waitForResponse(r => r.url().includes('/api/market/candles/BOOSTER_COOKIE?tf=1d'), { timeout: 8000 }).catch(() => null);
     await page.locator('.tc-tf', { hasText: '1д' }).click();
     (await tfReq) ? ok('смена периода грузит дневные свечи') : fail(`${label}/рынок`, 'период 1д не запросил свечи');
+    await page.locator('.tc-more > button').click();
+    await page.locator('.tc-pop .tc-check', { hasText: 'Индикаторы и рисование' }).click();
+    await page.keyboard.press('Escape');
     await page.locator('button[title="Индикаторы"]').click();
     await page.locator('.tc-pop .tc-check', { hasText: 'Индекс силы' }).click();
     await page.keyboard.press('Escape'); await page.waitForTimeout(500);
     const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('sb-chart') || '{}'));
-    saved.tf === '1d' && saved.ind?.rsi ? ok('настройки графика запоминаются') : fail(`${label}/рынок`, `настройки: ${JSON.stringify(saved).slice(0, 120)}`);
+    saved.tf === '1d' && saved.pro && saved.ind?.rsi ? ok('настройки графика запоминаются') : fail(`${label}/рынок`, `настройки: ${JSON.stringify(saved).slice(0, 120)}`);
     if (api1.candles.length) {
       await page.locator('button[title="Рисование"]').click();
       await page.locator('.tc-item', { hasText: 'Горизонтальный уровень' }).click();
@@ -717,6 +733,12 @@ try {
       const dr = await page.evaluate(() => JSON.parse(localStorage.getItem('sb-chart-draw:BOOSTER_COOKIE') || '[]'));
       dr.length === 1 && dr[0].k === 'h' && dr[0].p > 0 ? ok('уровень нарисован и сохранён') : fail(`${label}/рынок`, `рисунок: ${JSON.stringify(dr)}`);
     }
+    // Выключенный режим прячет индикаторы и рисунки, но не стирает их
+    await page.locator('.tc-more > button').click();
+    await page.locator('.tc-pop .tc-check', { hasText: 'Индикаторы и рисование' }).click();
+    await page.keyboard.press('Escape'); await page.waitForTimeout(300);
+    const off = await page.evaluate(() => ({ s: JSON.parse(localStorage.getItem('sb-chart') || '{}'), btn: !!document.querySelector('button[title="Индикаторы"]') }));
+    off.s.pro === false && off.s.ind?.rsi && !off.btn ? ok('режим «Для опытных» выключается, настройки остаются') : fail(`${label}/рынок`, `режим для опытных: ${JSON.stringify(off).slice(0, 160)}`);
     await page.evaluate(() => { localStorage.removeItem('sb-chart'); localStorage.removeItem('sb-chart-draw:BOOSTER_COOKIE'); });
     const txt = await page.locator('.mk').innerText();
     BAD_TEXT.test(txt) ? fail(`${label}/рынок`, 'в тексте undefined/NaN') : ok('текст «Рынка» без мусора');
