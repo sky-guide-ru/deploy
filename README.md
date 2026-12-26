@@ -9,6 +9,7 @@
 | `docker-compose.yml` | контейнеры `api`, `web`, `caddy`, `updater`, лимиты памяти |
 | `Caddyfile` | домен, HTTPS, файлы сборки из тома, остальное в api, журнал без IP |
 | `updater.sh` | автообновление из `main` трёх репо (deploy, api, web) с откатом |
+| `approve.sh` | ручная выкладка владельцем: что ждёт и выложить в обход `DEPLOY_MERGERS` |
 | `setup-vps.sh`, `set-domain.sh` | первая настройка VPS, домен и HTTPS |
 | `backup.sh`, `import-data.sh`, `copy-data.sh` | ночные копии `data/`, возврат копии, перенос данных |
 | `switch.sh`, `rollback.sh` | переключение с прежней сборки и откат |

@@ -111,6 +111,13 @@ bash /opt/sky-guide/rollback.sh /opt/skyblock-tracker
 Сливать в `main` через merge commit или squash, не rebase. Без `GITHUB_TOKEN` проверка укладывается в 60 запросов к GitHub в час;
 токен (только чтение) снимает этот предел. GitHub не ответил — проверка повторится через минуту.
 
+Включить на сервере: в `/opt/sky-guide/.env` строка `DEPLOY_MERGERS=<твой логин GitHub>`, затем `docker compose up -d updater`;
+в журнале updater появится «ставлю только слитое через PR». Токен не обязателен: репо открытые.
+
+**Аварийно выложить пропущенное** (коммит без PR или слитый не тем): `sh approve.sh` показывает, что ждёт в каждом репо;
+`sh approve.sh api` выкладывает main api (так же `web`, `deploy`), `sh approve.sh api <коммит>` — только до этого коммита.
+Пересборка и откат при сбое те же, что у updater; остальное после этого коммита updater снова проверит сам.
+
 Выключить: `AUTO_UPDATE=0` в `.env`, затем `docker compose up -d updater`. Обновить вручную прямо сейчас:
 
 ```bash
