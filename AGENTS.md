@@ -36,7 +36,7 @@ PR core с `version` и `CHANGELOG.md` (`## X.Y.Z`) → тег (`release.yml`, �
 
 ### Что где в deploy (кратко; core, api, web и дубли — в `core/docs/code-map.md`)
 
-`docker-compose.yml` (api, web, caddy, updater) · `Caddyfile` · `updater.sh` (раз в минуту main deploy/api/web, откат при сбое, `DEPLOY_MERGERS`) · `backup.sh`, `rollback.sh`, `setup-vps.sh` ·
+`docker-compose.yml` (api, web, caddy, updater) · `Caddyfile` · `updater.sh` (раз в минуту main deploy/api/web, откат при сбое, `DEPLOY_MERGERS`) · `approve.sh` (ручная выкладка в обход `DEPLOY_MERGERS`) · `backup.sh`, `rollback.sh`, `setup-vps.sh` ·
 `e2e/` (`npm run e2e`) · `notes/` заметки владельца · `packs/`. `.env` только на сервере, не читать и не коммитить.
 
 ## Что нельзя (жёстко)
